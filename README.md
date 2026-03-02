@@ -1,93 +1,209 @@
 # mcp-email
 
+MCP server for email management. Supports three providers:
 
+| Provider | Use case |
+|---|---|
+| `outlook_com` | Outlook desktop on Windows via COM automation |
+| `gmail` | Gmail via Google API v1 |
+| `imap_smtp` | Any IMAP/SMTP mailbox |
 
-## Getting started
+The server is built on [hardmcp](https://gitlab.com/hardmcp/hardmcp) and exposes tools for messages, folders, drafts, threads, attachments, flags, search, and filters.
 
-To make it easy for you to get started with GitLab, here's a list of recommended next steps.
+---
 
-Already a pro? Just edit this README.md and make it your own. Want to make it easy? [Use the template at the bottom](#editing-this-readme)!
+## Running on Windows (Outlook COM)
 
-## Add your files
+The Outlook provider talks directly to the Outlook desktop app via `pywin32` COM automation. This only works on a native Windows Python process — not inside WSL.
 
-* [Create](https://docs.gitlab.com/user/project/repository/web_editor/#create-a-file) or [upload](https://docs.gitlab.com/user/project/repository/web_editor/#upload-a-file) files
-* [Add files using the command line](https://docs.gitlab.com/topics/git/add_files/#add-files-to-a-git-repository) or push an existing Git repository with the following command:
+**Prerequisites**
 
+- Windows with Outlook installed and open
+- [uv](https://docs.astral.sh/uv/) — installed automatically by the script if missing
+- Python 3.13 (installed automatically by uv if missing)
+- The repo cloned to a Windows-native path (e.g. `C:\dev\mcp-email`)
+
+**Start the server**
+
+From a Windows PowerShell or Command Prompt, in the repo directory:
+
+```powershell
+# PowerShell
+.\run-windows.ps1
+
+# Command Prompt / double-click
+run-windows.bat
 ```
-cd existing_repo
-git remote add origin https://gitlab.com/trkm/mcp-email.git
-git branch -M main
-git push -uf origin main
+
+The script creates a `.venv-win` virtualenv, installs `mcp-email[outlook]`, and starts the SSE server on `http://127.0.0.1:8000/sse`.
+
+**Options**
+
+```powershell
+# Bind to all interfaces (needed for WSL2 NAT networking)
+.\run-windows.ps1 -BindHost 0.0.0.0
+
+# Custom port + bearer token auth
+.\run-windows.ps1 -Port 9000 -Token mysecret
+
+# Repo is elsewhere (e.g. running script from a different directory)
+.\run-windows.ps1 -RepoPath C:\dev\mcp-email
+
+# Force reinstall of the venv
+.\run-windows.ps1 -Rebuild
 ```
 
-## Integrate with your tools
+---
 
-* [Set up project integrations](https://gitlab.com/trkm/mcp-email/-/settings/integrations)
+## Connecting from WSL
 
-## Collaborate with your team
+### WSL2 mirrored networking (recommended)
 
-* [Invite team members and collaborators](https://docs.gitlab.com/user/project/members/)
-* [Create a new merge request](https://docs.gitlab.com/user/project/merge_requests/creating_merge_requests/)
-* [Automatically close issues from merge requests](https://docs.gitlab.com/user/project/issues/managing_issues/#closing-issues-automatically)
-* [Enable merge request approvals](https://docs.gitlab.com/user/project/merge_requests/approvals/)
-* [Set auto-merge](https://docs.gitlab.com/user/project/merge_requests/auto_merge/)
+With [mirrored networking](https://learn.microsoft.com/en-us/windows/wsl/networking#mirrored-mode-networking) enabled in `.wslconfig`, `localhost` in WSL reaches the Windows host directly:
 
-## Test and Deploy
+```ini
+# %USERPROFILE%\.wslconfig
+[wsl2]
+networkingMode=mirrored
+```
 
-Use the built-in continuous integration in GitLab.
+Use `http://localhost:8000/sse` as the server URL.
 
-* [Get started with GitLab CI/CD](https://docs.gitlab.com/ci/quick_start/)
-* [Analyze your code for known vulnerabilities with Static Application Security Testing (SAST)](https://docs.gitlab.com/user/application_security/sast/)
-* [Deploy to Kubernetes, Amazon EC2, or Amazon ECS using Auto Deploy](https://docs.gitlab.com/topics/autodevops/requirements/)
-* [Use pull-based deployments for improved Kubernetes management](https://docs.gitlab.com/user/clusters/agent/)
-* [Set up protected environments](https://docs.gitlab.com/ci/environments/protected_environments/)
+### WSL2 NAT networking (default)
 
-***
+Find the Windows host IP from inside WSL:
 
-# Editing this README
+```bash
+cat /etc/resolv.conf | grep nameserver | awk '{ print $2 }'
+```
 
-When you're ready to make this README your own, just edit this file and use the handy template below (or feel free to structure it however you want - this is just a starting point!). Thanks to [makeareadme.com](https://www.makeareadme.com/) for this template.
+Use `http://<windows-ip>:8000/sse` and start the server with `-BindHost 0.0.0.0`.
 
-## Suggestions for a good README
+### MCP client config
 
-Every project is different, so consider which of these sections apply to yours. The sections used in the template are suggestions for most open source projects. Also keep in mind that while a README can be too long and detailed, too long is better than too short. If you think your README is too long, consider utilizing another form of documentation rather than cutting out information.
+**Claude Desktop** (`claude_desktop_config.json`):
+```json
+{
+  "mcpServers": {
+    "mcp-email": {
+      "type": "sse",
+      "url": "http://localhost:8000/sse"
+    }
+  }
+}
+```
 
-## Name
-Choose a self-explaining name for your project.
+**Claude Code** (`~/.claude.json` or `.claude/settings.json`):
+```json
+{
+  "mcpServers": {
+    "mcp-email": {
+      "type": "sse",
+      "url": "http://localhost:8000/sse"
+    }
+  }
+}
+```
 
-## Description
-Let people know what your project can do specifically. Provide context and add a link to any reference visitors might be unfamiliar with. A list of Features or a Background subsection can also be added here. If there are alternatives to your project, this is a good place to list differentiating factors.
+If you set a bearer token (`-Token mysecret`), add:
+```json
+"headers": { "Authorization": "Bearer mysecret" }
+```
 
-## Badges
-On some READMEs, you may see small images that convey metadata, such as whether or not all the tests are passing for the project. You can use Shields to add some to your README. Many services also have instructions for adding a badge.
+---
 
-## Visuals
-Depending on what you are making, it can be a good idea to include screenshots or even a video (you'll frequently see GIFs rather than actual videos). Tools like ttygif can help, but check out Asciinema for a more sophisticated method.
+## Running on Linux / macOS (IMAP or Gmail)
 
-## Installation
-Within a particular ecosystem, there may be a common way of installing things, such as using Yarn, NuGet, or Homebrew. However, consider the possibility that whoever is reading your README is a novice and would like more guidance. Listing specific steps helps remove ambiguity and gets people to using your project as quickly as possible. If it only runs in a specific context like a particular programming language version or operating system or has dependencies that have to be installed manually, also add a Requirements subsection.
+Install and run with `uv`:
 
-## Usage
-Use examples liberally, and show the expected output if you can. It's helpful to have inline the smallest example of usage that you can demonstrate, while providing links to more sophisticated examples if they are too long to reasonably include in the README.
+```bash
+# IMAP/SMTP
+MCP_PROVIDER_TYPE=imap_smtp \
+MCP_PROVIDER_IMAP_HOST=imap.example.com \
+MCP_PROVIDER_SMTP_HOST=smtp.example.com \
+MCP_PROVIDER_USERNAME=you@example.com \
+MCP_PROVIDER_TOKEN=yourpassword \
+uv run mcp-email
 
-## Support
-Tell people where they can go to for help. It can be any combination of an issue tracker, a chat room, an email address, etc.
+# Gmail
+MCP_PROVIDER_TYPE=gmail \
+MCP_PROVIDER_TOKEN=<access_token> \
+MCP_PROVIDER_REFRESH_TOKEN=<refresh_token> \
+MCP_PROVIDER_CLIENT_ID=<client_id> \
+MCP_PROVIDER_CLIENT_SECRET=<client_secret> \
+uv run mcp-email
+```
 
-## Roadmap
-If you have ideas for releases in the future, it is a good idea to list them in the README.
+For HTTP transport instead of stdio:
 
-## Contributing
-State if you are open to contributions and what your requirements are for accepting them.
+```bash
+MCP_TRANSPORT=sse MCP_PORT=8000 MCP_TOKEN=secret ... uv run mcp-email
+```
 
-For people who want to make changes to your project, it's helpful to have some documentation on how to get started. Perhaps there is a script that they should run or some environment variables that they need to set. Make these steps explicit. These instructions could also be useful to your future self.
+---
 
-You can also document commands to lint the code or run tests. These steps help to ensure high code quality and reduce the likelihood that the changes inadvertently break something. Having instructions for running tests is especially helpful if it requires external setup, such as starting a Selenium server for testing in a browser.
+## Environment variables
 
-## Authors and acknowledgment
-Show your appreciation to those who have contributed to the project.
+### Transport
 
-## License
-For open source projects, say how it is licensed.
+| Variable | Default | Description |
+|---|---|---|
+| `MCP_TRANSPORT` | `stdio` | `stdio`, `sse`, or `streamable-http` |
+| `MCP_HOST` | `0.0.0.0` | Bind address (HTTP transports only) |
+| `MCP_PORT` | `8000` | TCP port (HTTP transports only) |
+| `MCP_TOKEN` | _(none)_ | Bearer token for HTTP auth; unset to disable |
 
-## Project status
-If you have run out of energy or time for your project, put a note at the top of the README saying that development has slowed down or stopped completely. Someone may choose to fork your project or volunteer to step in as a maintainer or owner, allowing your project to keep going. You can also make an explicit request for maintainers.
+### Provider — Outlook COM
+
+| Variable | Required | Description |
+|---|---|---|
+| `MCP_PROVIDER_TYPE` | yes | `outlook_com` |
+
+No credentials needed — the server connects to the Outlook instance running on the same machine via COM.
+
+### Provider — Gmail
+
+| Variable | Required | Description |
+|---|---|---|
+| `MCP_PROVIDER_TYPE` | yes | `gmail` |
+| `MCP_PROVIDER_TOKEN` | yes | OAuth2 access token |
+| `MCP_PROVIDER_REFRESH_TOKEN` | recommended | OAuth2 refresh token for auto-renewal |
+| `MCP_PROVIDER_CLIENT_ID` | recommended | OAuth2 client ID |
+| `MCP_PROVIDER_CLIENT_SECRET` | recommended | OAuth2 client secret |
+
+### Provider — IMAP/SMTP
+
+| Variable | Required | Default | Description |
+|---|---|---|---|
+| `MCP_PROVIDER_TYPE` | yes | — | `imap_smtp` |
+| `MCP_PROVIDER_IMAP_HOST` | yes | `MCP_PROVIDER_URL` | IMAP server hostname |
+| `MCP_PROVIDER_IMAP_PORT` | no | `993` | IMAP port (SSL) |
+| `MCP_PROVIDER_SMTP_HOST` | yes | `MCP_PROVIDER_URL` | SMTP server hostname |
+| `MCP_PROVIDER_SMTP_PORT` | no | `465` | SMTP port (SSL) |
+| `MCP_PROVIDER_USERNAME` | yes | — | Login username / email address |
+| `MCP_PROVIDER_TOKEN` | yes | — | Password or app password |
+
+### Permissions
+
+| Variable | Default | Description |
+|---|---|---|
+| `MCP_PERMISSIONS_READ` | `true` | Enable read tools |
+| `MCP_PERMISSIONS_WRITE` | `true` | Enable write/send tools |
+| `MCP_PERMISSIONS_DELETE` | `false` | Enable delete/trash tools |
+| `MCP_TOOL_ALLOW` | _(none)_ | Comma-separated tool names to always allow |
+| `MCP_TOOL_DENY` | _(none)_ | Comma-separated tool names to always deny |
+
+---
+
+## Development
+
+```bash
+# Install dev dependencies
+uv sync --dev
+
+# Run tests
+uv run pytest
+
+# Run tests excluding integration tests
+uv run pytest -m "not integration"
+```
