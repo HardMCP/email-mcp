@@ -13,7 +13,7 @@ def register(mcp: FastMCP, perms: PermissionConfig, client) -> None:
         """List all email folders/labels."""
         data = await client.list_folders()
         folders = [Folder(**d) for d in data]
-        return "\n".join(str(f) for f in folders)
+        return "\n---\n".join(str(f) for f in folders)
 
     @tool_with_permission(mcp, perms, PermissionCategory.READ)
     async def get_folder(folder_id: str) -> str:

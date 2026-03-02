@@ -17,7 +17,7 @@ def register(mcp: FastMCP, perms: PermissionConfig, client) -> None:
         """
         data = await client.list_threads(limit)
         threads = [Thread(**d) for d in data]
-        return "\n".join(str(t) for t in threads)
+        return "\n---\n".join(str(t) for t in threads)
 
     @tool_with_permission(mcp, perms, PermissionCategory.READ)
     async def get_thread(thread_id: str) -> str:

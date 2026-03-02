@@ -19,4 +19,4 @@ def register(mcp: FastMCP, perms: PermissionConfig, client) -> None:
         """
         data = await client.search_messages(query, folder_id, limit)
         msgs = [Message(**d) for d in data]
-        return "\n".join(str(m) for m in msgs)
+        return "\n---\n".join(str(m) for m in msgs)

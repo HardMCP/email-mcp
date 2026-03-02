@@ -17,7 +17,7 @@ def register(mcp: FastMCP, perms: PermissionConfig, client) -> None:
         """
         data = await client.list_attachments(message_id)
         attachments = [Attachment(**d) for d in data]
-        return "\n".join(str(a) for a in attachments)
+        return "\n---\n".join(str(a) for a in attachments)
 
     @tool_with_permission(mcp, perms, PermissionCategory.READ)
     async def get_attachment(message_id: str, attachment_id: str) -> str:

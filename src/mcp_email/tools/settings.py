@@ -15,7 +15,7 @@ def register(mcp: FastMCP, perms: PermissionConfig, client) -> None:
         """List all email filter rules."""
         data = await client.list_rules()
         rules = [Rule(**d) for d in data]
-        return "\n".join(str(r) for r in rules)
+        return "\n---\n".join(str(r) for r in rules)
 
     @tool_with_permission(mcp, perms, PermissionCategory.READ)
     async def get_rule(rule_id: str) -> str:

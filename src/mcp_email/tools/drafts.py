@@ -17,7 +17,7 @@ def register(mcp: FastMCP, perms: PermissionConfig, client) -> None:
         """
         data = await client.list_drafts(limit)
         drafts = [Draft(**d) for d in data]
-        return "\n".join(str(d) for d in drafts)
+        return "\n---\n".join(str(d) for d in drafts)
 
     @tool_with_permission(mcp, perms, PermissionCategory.READ)
     async def get_draft(draft_id: str) -> str:

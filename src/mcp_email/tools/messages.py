@@ -21,7 +21,7 @@ def register(mcp: FastMCP, perms: PermissionConfig, client) -> None:
         """
         data = await client.list_messages(folder_id, limit, offset)
         msgs = [Message(**d) for d in data]
-        return "\n".join(str(m) for m in msgs)
+        return "\n---\n".join(str(m) for m in msgs)
 
     @tool_with_permission(mcp, perms, PermissionCategory.READ)
     async def get_message(message_id: str) -> str:

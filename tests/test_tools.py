@@ -17,6 +17,7 @@ def _get_tool_names(mcp: FastMCP) -> set[str]:
 # These must match the actual tool definitions in the tools/ modules.
 
 READ_TOOLS = {
+    "check_inbox_analysis",
     "export_inbox_batch",
     "get_attachment",
     "get_draft",
@@ -32,6 +33,7 @@ READ_TOOLS = {
     "list_attachments",
     "list_drafts",
     "list_folders",
+    "list_inbox_analyses",
     "list_messages",
     "list_rules",
     "list_threads",
@@ -51,14 +53,17 @@ WRITE_TOOLS = {
     "mark_read",
     "mark_unread",
     "move_message",
+    "register_inbox_batch",
     "rename_folder",
     "reply_message",
     "send_draft",
     "send_message",
+    "submit_inbox_analysis",
     "trash_message",
     "unflag_message",
     "untrash_message",
     "update_draft",
+    "update_inbox_batch",
     "update_vacation_settings",
 }
 
@@ -103,7 +108,7 @@ class TestToolRegistration:
         """Verify the total number of tools."""
         perms = PermissionConfig(read=True, write=True, delete=True)
         registered = _register_and_collect(perms)
-        assert len(registered) == 45
+        assert len(registered) == 50
 
     def test_delete_tools_hidden_when_delete_false(self):
         """DELETE tools must not be registered when delete=False."""
