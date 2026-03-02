@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+from concurrent.futures import ThreadPoolExecutor
 
 from hardmcp.client import BaseClient
 from hardmcp.config import ProviderConfig
@@ -37,13 +38,27 @@ class OutlookComClient(EmailClient, BaseClient):
 
     def __init__(self, config: ProviderConfig):
         super().__init__(config)
+        # COM is STA (Single-Threaded Apartment): objects must be used on the
+        # thread that created them. A single-worker executor guarantees every
+        # _sync closure runs on the same thread where CoInitialize was called.
+        self._executor = ThreadPoolExecutor(max_workers=1)
+        self._executor.submit(self._init_com).result()
+
+    def _init_com(self) -> None:
+        import pythoncom
         import win32com.client
 
+        pythoncom.CoInitialize()
         self._outlook = win32com.client.Dispatch("Outlook.Application")
         self._ns = self._outlook.GetNamespace("MAPI")
 
+    async def _run(self, fn):
+        """Run a blocking COM callable on the dedicated COM thread."""
+        loop = asyncio.get_event_loop()
+        return await loop.run_in_executor(self._executor, fn)
+
     async def close(self) -> None:
-        pass
+        self._executor.shutdown(wait=False)
 
     # ------------------------------------------------------------------
     # Internal helpers
@@ -136,14 +151,14 @@ class OutlookComClient(EmailClient, BaseClient):
             self._collect_folders(root, results)
             return results
 
-        return await asyncio.to_thread(_sync)
+        return await self._run(_sync)
 
     async def get_folder(self, folder_id: str) -> dict:
         def _sync() -> dict:
             folder = self._get_folder(folder_id)
             return self._folder_to_dict(folder)
 
-        return await asyncio.to_thread(_sync)
+        return await self._run(_sync)
 
     async def create_folder(self, name: str, parent_id: str | None = None) -> dict:
         def _sync() -> dict:
@@ -154,7 +169,7 @@ class OutlookComClient(EmailClient, BaseClient):
             new_folder = parent.Folders.Add(name)
             return self._folder_to_dict(new_folder)
 
-        return await asyncio.to_thread(_sync)
+        return await self._run(_sync)
 
     async def rename_folder(self, folder_id: str, new_name: str) -> dict:
         def _sync() -> dict:
@@ -162,14 +177,14 @@ class OutlookComClient(EmailClient, BaseClient):
             folder.Name = new_name
             return self._folder_to_dict(folder)
 
-        return await asyncio.to_thread(_sync)
+        return await self._run(_sync)
 
     async def delete_folder(self, folder_id: str) -> None:
         def _sync() -> None:
             folder = self._get_folder(folder_id)
             folder.Delete()
 
-        await asyncio.to_thread(_sync)
+        await self._run(_sync)
 
     # ------------------------------------------------------------------
     # Messages
@@ -195,14 +210,14 @@ class OutlookComClient(EmailClient, BaseClient):
                     continue
             return results
 
-        return await asyncio.to_thread(_sync)
+        return await self._run(_sync)
 
     async def get_message(self, message_id: str) -> dict:
         def _sync() -> dict:
             item = self._ns.GetItemFromID(message_id)
             return self._mail_to_dict(item)
 
-        return await asyncio.to_thread(_sync)
+        return await self._run(_sync)
 
     async def get_message_raw(self, message_id: str) -> str:
         def _sync() -> str:
@@ -216,7 +231,7 @@ class OutlookComClient(EmailClient, BaseClient):
                 headers = ""
             return f"{headers}\n\n{item.Body or ''}"
 
-        return await asyncio.to_thread(_sync)
+        return await self._run(_sync)
 
     async def get_message_headers(self, message_id: str) -> dict:
         def _sync() -> dict:
@@ -241,7 +256,7 @@ class OutlookComClient(EmailClient, BaseClient):
                     headers[current_key] = value.strip()
             return headers
 
-        return await asyncio.to_thread(_sync)
+        return await self._run(_sync)
 
     async def send_message(
         self,
@@ -275,7 +290,7 @@ class OutlookComClient(EmailClient, BaseClient):
                 "status": "sent",
             }
 
-        return await asyncio.to_thread(_sync)
+        return await self._run(_sync)
 
     async def reply_message(
         self, message_id: str, body: str, reply_all: bool = False
@@ -291,7 +306,7 @@ class OutlookComClient(EmailClient, BaseClient):
                 "status": "sent",
             }
 
-        return await asyncio.to_thread(_sync)
+        return await self._run(_sync)
 
     async def forward_message(
         self, message_id: str, to: list[str], body: str = ""
@@ -309,7 +324,7 @@ class OutlookComClient(EmailClient, BaseClient):
                 "status": "sent",
             }
 
-        return await asyncio.to_thread(_sync)
+        return await self._run(_sync)
 
     async def move_message(self, message_id: str, folder_id: str) -> dict:
         def _sync() -> dict:
@@ -318,7 +333,7 @@ class OutlookComClient(EmailClient, BaseClient):
             moved = item.Move(target)
             return self._mail_to_dict(moved)
 
-        return await asyncio.to_thread(_sync)
+        return await self._run(_sync)
 
     async def trash_message(self, message_id: str) -> dict:
         def _sync() -> dict:
@@ -328,7 +343,7 @@ class OutlookComClient(EmailClient, BaseClient):
             result["status"] = "trashed"
             return result
 
-        return await asyncio.to_thread(_sync)
+        return await self._run(_sync)
 
     async def untrash_message(self, message_id: str) -> dict:
         def _sync() -> dict:
@@ -337,7 +352,7 @@ class OutlookComClient(EmailClient, BaseClient):
             moved = item.Move(inbox)
             return self._mail_to_dict(moved)
 
-        return await asyncio.to_thread(_sync)
+        return await self._run(_sync)
 
     async def delete_message(self, message_id: str) -> None:
         def _sync() -> None:
@@ -348,7 +363,7 @@ class OutlookComClient(EmailClient, BaseClient):
             # would permanently remove it.
             item.Delete()
 
-        await asyncio.to_thread(_sync)
+        await self._run(_sync)
 
     # ------------------------------------------------------------------
     # Drafts
@@ -370,14 +385,14 @@ class OutlookComClient(EmailClient, BaseClient):
                     continue
             return results
 
-        return await asyncio.to_thread(_sync)
+        return await self._run(_sync)
 
     async def get_draft(self, draft_id: str) -> dict:
         def _sync() -> dict:
             item = self._ns.GetItemFromID(draft_id)
             return self._draft_to_dict(item)
 
-        return await asyncio.to_thread(_sync)
+        return await self._run(_sync)
 
     async def create_draft(
         self,
@@ -405,7 +420,7 @@ class OutlookComClient(EmailClient, BaseClient):
             mail.Save()
             return self._draft_to_dict(mail)
 
-        return await asyncio.to_thread(_sync)
+        return await self._run(_sync)
 
     async def update_draft(self, draft_id: str, data: dict) -> dict:
         def _sync() -> dict:
@@ -428,7 +443,7 @@ class OutlookComClient(EmailClient, BaseClient):
             item.Save()
             return self._draft_to_dict(item)
 
-        return await asyncio.to_thread(_sync)
+        return await self._run(_sync)
 
     async def send_draft(self, draft_id: str) -> dict:
         def _sync() -> dict:
@@ -438,14 +453,14 @@ class OutlookComClient(EmailClient, BaseClient):
             result["status"] = "sent"
             return result
 
-        return await asyncio.to_thread(_sync)
+        return await self._run(_sync)
 
     async def delete_draft(self, draft_id: str) -> None:
         def _sync() -> None:
             item = self._ns.GetItemFromID(draft_id)
             item.Delete()
 
-        await asyncio.to_thread(_sync)
+        await self._run(_sync)
 
     # ------------------------------------------------------------------
     # Threads
@@ -486,7 +501,7 @@ class OutlookComClient(EmailClient, BaseClient):
                     continue
             return list(conversations.values())[:limit]
 
-        return await asyncio.to_thread(_sync)
+        return await self._run(_sync)
 
     async def get_thread(self, thread_id: str) -> dict:
         def _sync() -> dict:
@@ -523,7 +538,7 @@ class OutlookComClient(EmailClient, BaseClient):
                 "message_count": len(messages),
             }
 
-        return await asyncio.to_thread(_sync)
+        return await self._run(_sync)
 
     # ------------------------------------------------------------------
     # Attachments
@@ -539,7 +554,7 @@ class OutlookComClient(EmailClient, BaseClient):
                     results.append(self._attachment_to_dict(att, i))
             return results
 
-        return await asyncio.to_thread(_sync)
+        return await self._run(_sync)
 
     async def get_attachment(self, message_id: str, attachment_id: str) -> dict:
         def _sync() -> dict:
@@ -565,7 +580,7 @@ class OutlookComClient(EmailClient, BaseClient):
             result["content_base64"] = base64.b64encode(content).decode("ascii")
             return result
 
-        return await asyncio.to_thread(_sync)
+        return await self._run(_sync)
 
     # ------------------------------------------------------------------
     # Search
@@ -607,7 +622,7 @@ class OutlookComClient(EmailClient, BaseClient):
                     continue
             return results
 
-        return await asyncio.to_thread(_sync)
+        return await self._run(_sync)
 
     # ------------------------------------------------------------------
     # Flags
@@ -620,7 +635,7 @@ class OutlookComClient(EmailClient, BaseClient):
             item.Save()
             return self._mail_to_dict(item)
 
-        return await asyncio.to_thread(_sync)
+        return await self._run(_sync)
 
     async def mark_unread(self, message_id: str) -> dict:
         def _sync() -> dict:
@@ -629,7 +644,7 @@ class OutlookComClient(EmailClient, BaseClient):
             item.Save()
             return self._mail_to_dict(item)
 
-        return await asyncio.to_thread(_sync)
+        return await self._run(_sync)
 
     async def flag_message(self, message_id: str) -> dict:
         def _sync() -> dict:
@@ -638,7 +653,7 @@ class OutlookComClient(EmailClient, BaseClient):
             item.Save()
             return self._mail_to_dict(item)
 
-        return await asyncio.to_thread(_sync)
+        return await self._run(_sync)
 
     async def unflag_message(self, message_id: str) -> dict:
         def _sync() -> dict:
@@ -647,7 +662,7 @@ class OutlookComClient(EmailClient, BaseClient):
             item.Save()
             return self._mail_to_dict(item)
 
-        return await asyncio.to_thread(_sync)
+        return await self._run(_sync)
 
     # ------------------------------------------------------------------
     # Filters / Rules
@@ -672,7 +687,7 @@ class OutlookComClient(EmailClient, BaseClient):
             except Exception:
                 return []
 
-        return await asyncio.to_thread(_sync)
+        return await self._run(_sync)
 
     async def create_filter(self, criteria: dict, action: dict) -> dict:
         def _sync() -> dict:
@@ -720,7 +735,7 @@ class OutlookComClient(EmailClient, BaseClient):
                     f"Outlook COM rule creation has limited support: {exc}"
                 ) from exc
 
-        return await asyncio.to_thread(_sync)
+        return await self._run(_sync)
 
     async def delete_filter(self, filter_id: str) -> None:
         def _sync() -> None:
@@ -734,7 +749,7 @@ class OutlookComClient(EmailClient, BaseClient):
                     f"Outlook COM rule deletion has limited support: {exc}"
                 ) from exc
 
-        await asyncio.to_thread(_sync)
+        await self._run(_sync)
 
     # ------------------------------------------------------------------
     # Settings
@@ -765,4 +780,4 @@ class OutlookComClient(EmailClient, BaseClient):
                 "username": account.UserName if hasattr(account, "UserName") else "",
             }
 
-        return await asyncio.to_thread(_sync)
+        return await self._run(_sync)
