@@ -36,7 +36,7 @@
     Bind to all interfaces with bearer token auth (WSL2 NAT or remote clients).
 #>
 param(
-    [int]   $Port      = 8000,
+    [int]   $Port      = 62725,
     [string]$BindHost  = "127.0.0.1",
     [string]$Token     = $env:MCP_TOKEN,
     [string]$RepoPath  = $PSScriptRoot,
@@ -117,14 +117,17 @@ $env:MCP_PROVIDER_TYPE = "outlook_com"
 if ($Token) { $env:MCP_TOKEN = $Token }
 
 # -- Print connection info -----------------------------------------------------
+# 0.0.0.0 means bind-all; clients still connect via localhost or a specific IP.
+$displayHost = if ($BindHost -eq "0.0.0.0") { "localhost" } else { $BindHost }
+
 Write-Host ""
 Write-Host "  Server : http://$($BindHost):$Port/sse" -ForegroundColor Green
 Write-Host ""
 Write-Host "  Claude Desktop (Windows) - add to claude_desktop_config.json:"
-Write-Host "    `"mcp-email`": { `"type`": `"sse`", `"url`": `"http://localhost:$Port/sse`" }" -ForegroundColor White
+Write-Host "    `"mcp-email`": { `"type`": `"sse`", `"url`": `"http://$($displayHost):$Port/sse`" }" -ForegroundColor White
 Write-Host ""
 Write-Host "  Claude Code in WSL (mirrored networking):"
-Write-Host "    `"mcp-email`": { `"type`": `"sse`", `"url`": `"http://localhost:$Port/sse`" }" -ForegroundColor White
+Write-Host "    `"mcp-email`": { `"type`": `"sse`", `"url`": `"http://$($displayHost):$Port/sse`" }" -ForegroundColor White
 Write-Host ""
 Write-Host "  Claude Code in WSL (NAT networking) - find the Windows host IP:"
 Write-Host "    cat /etc/resolv.conf | grep nameserver | awk '{ print `$2 }'" -ForegroundColor White
