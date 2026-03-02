@@ -46,17 +46,17 @@ param(
 $ErrorActionPreference = "Stop"
 
 Write-Host ""
-Write-Host "  mcp-email  —  Outlook COM launcher" -ForegroundColor Cyan
+Write-Host "  mcp-email  -  Outlook COM launcher" -ForegroundColor Cyan
 Write-Host ""
 
-# ── Resolve repo path ─────────────────────────────────────────────────────────
+# -- Resolve repo path ---------------------------------------------------------
 if (-not (Test-Path (Join-Path $RepoPath "pyproject.toml"))) {
     Write-Error "pyproject.toml not found in '$RepoPath'. Pass -RepoPath to specify the repo location."
     exit 1
 }
 $RepoPath = (Resolve-Path $RepoPath).Path
 
-# ── Warn if running from a UNC (WSL) path ─────────────────────────────────────
+# -- Warn if running from a UNC (WSL) path -------------------------------------
 if ($RepoPath.StartsWith("\\")) {
     Write-Warning "Running from a UNC path ($RepoPath)."
     Write-Warning "For best results, clone the repo to a Windows-native path (e.g. C:\dev\mcp-email)."
@@ -64,7 +64,7 @@ if ($RepoPath.StartsWith("\\")) {
     Write-Host ""
 }
 
-# ── Outlook check ─────────────────────────────────────────────────────────────
+# -- Outlook check -------------------------------------------------------------
 if (-not (Get-Process -Name OUTLOOK -ErrorAction SilentlyContinue)) {
     Write-Warning "Outlook does not appear to be running."
     Write-Warning "Please open Outlook before starting the server, then retry."
@@ -74,10 +74,10 @@ if (-not (Get-Process -Name OUTLOOK -ErrorAction SilentlyContinue)) {
     Write-Host ""
 }
 
-# ── Find or install uv ────────────────────────────────────────────────────────
+# -- Find or install uv --------------------------------------------------------
 $uvCmd = Get-Command uv -ErrorAction SilentlyContinue
 if (-not $uvCmd) {
-    Write-Host "uv not found — installing..." -ForegroundColor Yellow
+    Write-Host "uv not found - installing..." -ForegroundColor Yellow
     Invoke-RestMethod "https://astral.sh/uv/install.ps1" | Invoke-Expression
     # Reload user PATH so uv is visible in this session
     $env:PATH = [Environment]::GetEnvironmentVariable("PATH", "User") + ";" + $env:PATH
@@ -89,7 +89,7 @@ if (-not $uvCmd) {
 }
 Write-Host "uv: $($uvCmd.Source)" -ForegroundColor DarkGray
 
-# ── Virtual environment ───────────────────────────────────────────────────────
+# -- Virtual environment -------------------------------------------------------
 # Use .venv-win so it coexists with a WSL .venv in the same repo tree.
 $VenvDir   = Join-Path $RepoPath ".venv-win"
 $PythonExe = Join-Path $VenvDir "Scripts\python.exe"
@@ -109,24 +109,24 @@ Write-Host "Syncing mcp-email[outlook] dependencies..." -ForegroundColor Cyan
 & uv pip install --python $PythonExe -e "$RepoPath[outlook]" --quiet
 if ($LASTEXITCODE -ne 0) { Write-Error "Dependency installation failed."; exit 1 }
 
-# ── Set environment ───────────────────────────────────────────────────────────
+# -- Set environment -----------------------------------------------------------
 $env:MCP_TRANSPORT    = "sse"
 $env:MCP_HOST         = $BindHost
 $env:MCP_PORT         = "$Port"
 $env:MCP_PROVIDER_TYPE = "outlook_com"
 if ($Token) { $env:MCP_TOKEN = $Token }
 
-# ── Print connection info ─────────────────────────────────────────────────────
+# -- Print connection info -----------------------------------------------------
 Write-Host ""
 Write-Host "  Server : http://$($BindHost):$Port/sse" -ForegroundColor Green
 Write-Host ""
-Write-Host "  Claude Desktop (Windows) — add to claude_desktop_config.json:"
+Write-Host "  Claude Desktop (Windows) - add to claude_desktop_config.json:"
 Write-Host "    `"mcp-email`": { `"type`": `"sse`", `"url`": `"http://localhost:$Port/sse`" }" -ForegroundColor White
 Write-Host ""
 Write-Host "  Claude Code in WSL (mirrored networking):"
 Write-Host "    `"mcp-email`": { `"type`": `"sse`", `"url`": `"http://localhost:$Port/sse`" }" -ForegroundColor White
 Write-Host ""
-Write-Host "  Claude Code in WSL (NAT networking) — find the Windows host IP:"
+Write-Host "  Claude Code in WSL (NAT networking) - find the Windows host IP:"
 Write-Host "    cat /etc/resolv.conf | grep nameserver | awk '{ print `$2 }'" -ForegroundColor White
 Write-Host "    Then use: http://<windows-ip>:$Port/sse" -ForegroundColor DarkGray
 if ($BindHost -eq "127.0.0.1") {
@@ -143,5 +143,5 @@ Write-Host ""
 Write-Host "  Press Ctrl+C to stop." -ForegroundColor DarkGray
 Write-Host ""
 
-# ── Run server ────────────────────────────────────────────────────────────────
+# -- Run server ----------------------------------------------------------------
 & $PythonExe -m mcp_email.server
