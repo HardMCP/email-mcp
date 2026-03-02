@@ -19,7 +19,7 @@ OL_FOLDER_DELETED = 3
 OL_FOLDER_JUNK = 23
 
 # Outlook item types
-OL_MAIL_ITEM = 0
+OL_MAIL_ITEM = 43
 
 # Outlook flag constants
 OL_NO_FLAG = 0
@@ -204,7 +204,7 @@ class OutlookComClient(EmailClient, BaseClient):
             for i in range(start, end + 1):
                 try:
                     item = items.Item(i)
-                    if item.Class == 43:  # olMail
+                    if item.Class == OL_MAIL_ITEM:
                         results.append(self._mail_to_dict(item))
                 except Exception:
                     continue
@@ -616,7 +616,7 @@ class OutlookComClient(EmailClient, BaseClient):
             for i in range(1, count + 1):
                 try:
                     item = filtered.Item(i)
-                    if item.Class == 43:  # olMail
+                    if item.Class == OL_MAIL_ITEM:
                         results.append(self._mail_to_dict(item))
                 except Exception:
                     continue
