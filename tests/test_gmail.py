@@ -362,28 +362,40 @@ class TestGmailClient:
         mock_service.users.return_value.messages.return_value.delete.assert_called_once()
 
     # ------------------------------------------------------------------
-    # Filters
+    # Rules
     # ------------------------------------------------------------------
 
     @pytest.mark.asyncio
-    async def test_list_filters(self, client, mock_service):
+    async def test_list_rules(self, client, mock_service):
         mock_service.users.return_value.settings.return_value.filters.return_value.list.return_value.execute.return_value = {
             "filter": [
                 {"id": "f1", "criteria": {"from": "test@example.com"}, "action": {"addLabelIds": ["Label_1"]}},
             ]
         }
-        result = await client.list_filters()
+        result = await client.list_rules()
         assert len(result) == 1
         assert result[0]["id"] == "f1"
 
     @pytest.mark.asyncio
-    async def test_create_filter(self, client, mock_service):
+    async def test_get_rule(self, client, mock_service):
+        mock_service.users.return_value.settings.return_value.filters.return_value.get.return_value.execute.return_value = {
+            "id": "f1",
+            "criteria": {"from": "test@example.com"},
+            "action": {"addLabelIds": ["Label_1"]},
+        }
+        result = await client.get_rule("f1")
+        assert result["id"] == "f1"
+        assert result["criteria"]["from"] == "test@example.com"
+        assert result["action"]["addLabelIds"] == ["Label_1"]
+
+    @pytest.mark.asyncio
+    async def test_create_rule(self, client, mock_service):
         mock_service.users.return_value.settings.return_value.filters.return_value.create.return_value.execute.return_value = {
             "id": "f2",
             "criteria": {"from": "news@example.com"},
             "action": {"addLabelIds": ["Label_1"]},
         }
-        result = await client.create_filter(
+        result = await client.create_rule(
             criteria={"from": "news@example.com"},
             action={"addLabelIds": ["Label_1"]},
         )

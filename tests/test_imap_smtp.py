@@ -348,9 +348,14 @@ class TestImapSmtpClient:
     # ------------------------------------------------------------------
 
     @pytest.mark.asyncio
-    async def test_list_filters_raises(self, client):
+    async def test_list_rules_raises(self, client):
         with pytest.raises(NotImplementedError, match="not supported by IMAP"):
-            await client.list_filters()
+            await client.list_rules()
+
+    @pytest.mark.asyncio
+    async def test_get_rule_raises(self, client):
+        with pytest.raises(NotImplementedError, match="not supported by IMAP"):
+            await client.get_rule("1")
 
     # ------------------------------------------------------------------
     # Vacation settings (not supported)

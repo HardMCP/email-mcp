@@ -663,17 +663,20 @@ class ImapSmtpClient(EmailClient, BaseClient):
         return await asyncio.to_thread(_do)
 
     # ------------------------------------------------------------------
-    # Filters (not supported by IMAP)
+    # Rules (not supported by IMAP)
     # ------------------------------------------------------------------
 
-    async def list_filters(self) -> list[dict]:
-        raise NotImplementedError("Mail filters are not supported by IMAP")
+    async def list_rules(self) -> list[dict]:
+        raise NotImplementedError("Mail rules are not supported by IMAP")
 
-    async def create_filter(self, criteria: dict, action: dict) -> dict:
-        raise NotImplementedError("Mail filters are not supported by IMAP")
+    async def get_rule(self, rule_id: str) -> dict:
+        raise NotImplementedError("Mail rules are not supported by IMAP")
 
-    async def delete_filter(self, filter_id: str) -> None:
-        raise NotImplementedError("Mail filters are not supported by IMAP")
+    async def create_rule(self, criteria: dict, action: dict) -> dict:
+        raise NotImplementedError("Mail rules are not supported by IMAP")
+
+    async def delete_rule(self, rule_id: str) -> None:
+        raise NotImplementedError("Mail rules are not supported by IMAP")
 
     # ------------------------------------------------------------------
     # Settings (not supported by IMAP)

@@ -25,14 +25,15 @@ READ_TOOLS = {
     "get_message_headers",
     "get_message_raw",
     "get_profile",
+    "get_rule",
     "get_thread",
     "get_unread_summary",
     "get_vacation_settings",
     "list_attachments",
     "list_drafts",
-    "list_filters",
     "list_folders",
     "list_messages",
+    "list_rules",
     "list_threads",
     "search_all_folders",
     "search_messages",
@@ -43,7 +44,7 @@ WRITE_TOOLS = {
     "batch_mark_read",
     "batch_move_messages",
     "create_draft",
-    "create_filter",
+    "create_rule",
     "create_folder",
     "flag_message",
     "forward_message",
@@ -64,7 +65,7 @@ WRITE_TOOLS = {
 DELETE_TOOLS = {
     "batch_delete_messages",
     "delete_draft",
-    "delete_filter",
+    "delete_rule",
     "delete_folder",
     "delete_message",
 }
@@ -102,7 +103,7 @@ class TestToolRegistration:
         """Verify the total number of tools."""
         perms = PermissionConfig(read=True, write=True, delete=True)
         registered = _register_and_collect(perms)
-        assert len(registered) == 44
+        assert len(registered) == 45
 
     def test_delete_tools_hidden_when_delete_false(self):
         """DELETE tools must not be registered when delete=False."""
@@ -191,7 +192,7 @@ class TestPermissionSystem:
         assert not is_tool_permitted("delete_message", PermissionCategory.DELETE, config)
         assert not is_tool_permitted("delete_folder", PermissionCategory.DELETE, config)
         assert not is_tool_permitted("delete_draft", PermissionCategory.DELETE, config)
-        assert not is_tool_permitted("delete_filter", PermissionCategory.DELETE, config)
+        assert not is_tool_permitted("delete_rule", PermissionCategory.DELETE, config)
         assert not is_tool_permitted("batch_delete_messages", PermissionCategory.DELETE, config)
 
     def test_read_write_allowed_by_default(self):

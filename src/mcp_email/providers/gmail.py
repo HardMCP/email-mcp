@@ -618,10 +618,10 @@ class GmailClient(EmailClient, BaseClient):
         return {"id": resp.get("id", ""), "label_ids": resp.get("labelIds", [])}
 
     # ------------------------------------------------------------------
-    # Filters
+    # Rules (Gmail filters)
     # ------------------------------------------------------------------
 
-    async def list_filters(self) -> list[dict]:
+    async def list_rules(self) -> list[dict]:
         resp = await self._run(
             self._service.users().settings().filters().list(userId=self._user)
         )
@@ -635,7 +635,20 @@ class GmailClient(EmailClient, BaseClient):
             for f in filters
         ]
 
-    async def create_filter(self, criteria: dict, action: dict) -> dict:
+    async def get_rule(self, rule_id: str) -> dict:
+        resp = await self._run(
+            self._service.users()
+            .settings()
+            .filters()
+            .get(userId=self._user, id=rule_id)
+        )
+        return {
+            "id": resp.get("id", ""),
+            "criteria": resp.get("criteria", {}),
+            "action": resp.get("action", {}),
+        }
+
+    async def create_rule(self, criteria: dict, action: dict) -> dict:
         body = {"criteria": criteria, "action": action}
         resp = await self._run(
             self._service.users()
@@ -649,12 +662,12 @@ class GmailClient(EmailClient, BaseClient):
             "action": resp.get("action", {}),
         }
 
-    async def delete_filter(self, filter_id: str) -> None:
+    async def delete_rule(self, rule_id: str) -> None:
         await self._run(
             self._service.users()
             .settings()
             .filters()
-            .delete(userId=self._user, id=filter_id)
+            .delete(userId=self._user, id=rule_id)
         )
 
     # ------------------------------------------------------------------

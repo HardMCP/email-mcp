@@ -665,89 +665,136 @@ class OutlookComClient(EmailClient, BaseClient):
         return await self._run(_sync)
 
     # ------------------------------------------------------------------
-    # Filters / Rules
+    # Rules
     # ------------------------------------------------------------------
 
-    async def list_filters(self) -> list[dict]:
+    @staticmethod
+    def _rule_to_dict(rule, index: int) -> dict:
+        """Decompose an Outlook COM rule into canonical criteria/action format."""
+        criteria: dict = {}
+        action: dict = {}
+
+        # --- Conditions -> criteria ---
+        try:
+            cond = rule.Conditions
+            if hasattr(cond, "Subject") and cond.Subject.Enabled:
+                text = list(cond.Subject.Text) if cond.Subject.Text else []
+                criteria["subject"] = text[0] if len(text) == 1 else text
+            if hasattr(cond, "SenderAddress") and cond.SenderAddress.Enabled:
+                addrs = list(cond.SenderAddress.Address) if cond.SenderAddress.Address else []
+                criteria["from"] = addrs[0] if len(addrs) == 1 else addrs
+            if hasattr(cond, "HasAttachment") and cond.HasAttachment.Enabled:
+                criteria["hasAttachment"] = True
+        except Exception:
+            pass
+
+        # --- Actions -> action ---
+        try:
+            acts = rule.Actions
+            if hasattr(acts, "MoveToFolder") and acts.MoveToFolder.Enabled:
+                try:
+                    folder_name = acts.MoveToFolder.Folder.Name
+                    action["addLabelIds"] = [folder_name]
+                except Exception:
+                    pass
+            if hasattr(acts, "MarkAsRead") and acts.MarkAsRead.Enabled:
+                action["removeLabelIds"] = ["UNREAD"]
+            if hasattr(acts, "Forward") and acts.Forward.Enabled:
+                try:
+                    recipients = acts.Forward.Recipients
+                    if recipients and recipients.Count > 0:
+                        action["forward"] = recipients.Item(1).Address
+                except Exception:
+                    pass
+        except Exception:
+            pass
+
+        return {
+            "id": str(index),
+            "criteria": criteria,
+            "action": action,
+        }
+
+    async def list_rules(self) -> list[dict]:
         def _sync() -> list[dict]:
             try:
                 rules = self._ns.DefaultStore.GetRules()
                 results: list[dict] = []
                 for i in range(1, rules.Count + 1):
                     rule = rules.Item(i)
-                    results.append(
-                        {
-                            "id": str(i),
-                            "name": rule.Name,
-                            "enabled": rule.Enabled,
-                            "is_local": rule.IsLocalRule if hasattr(rule, "IsLocalRule") else False,
-                        }
-                    )
+                    results.append(OutlookComClient._rule_to_dict(rule, i))
                 return results
             except Exception:
                 return []
 
         return await self._run(_sync)
 
-    async def create_filter(self, criteria: dict, action: dict) -> dict:
+    async def get_rule(self, rule_id: str) -> dict:
         def _sync() -> dict:
-            try:
-                rules = self._ns.DefaultStore.GetRules()
-                name = criteria.get("name", "MCP Rule")
-                rule = rules.Create(name, 0)  # 0 = olRuleReceive
-
-                # Apply subject condition if provided
-                subject = criteria.get("subject")
-                if subject:
-                    condition = rule.Conditions.Subject
-                    condition.Enabled = True
-                    condition.Text = [subject] if isinstance(subject, str) else subject
-
-                # Apply sender condition if provided
-                sender = criteria.get("from")
-                if sender:
-                    condition = rule.Conditions.SenderAddress
-                    condition.Enabled = True
-                    condition.Address = [sender] if isinstance(sender, str) else sender
-
-                # Apply move-to-folder action if provided
-                move_to = action.get("move_to")
-                if move_to:
-                    folder = self._get_folder(move_to)
-                    move_action = rule.Actions.MoveToFolder
-                    move_action.Enabled = True
-                    move_action.Folder = folder
-
-                # Apply mark-as-read action if provided
-                if action.get("mark_read"):
-                    mark_action = rule.Actions.MarkAsTask
-                    mark_action.Enabled = True
-
-                rules.Save()
-                return {
-                    "id": str(rules.Count),
-                    "name": name,
-                    "enabled": True,
-                    "status": "created",
-                }
-            except Exception as exc:
-                raise NotImplementedError(
-                    f"Outlook COM rule creation has limited support: {exc}"
-                ) from exc
+            rules = self._ns.DefaultStore.GetRules()
+            index = int(rule_id)
+            rule = rules.Item(index)
+            return OutlookComClient._rule_to_dict(rule, index)
 
         return await self._run(_sync)
 
-    async def delete_filter(self, filter_id: str) -> None:
+    async def create_rule(self, criteria: dict, action: dict) -> dict:
+        def _sync() -> dict:
+            rules = self._ns.DefaultStore.GetRules()
+            name = criteria.get("name", "MCP Rule")
+            rule = rules.Create(name, 0)  # 0 = olRuleReceive
+
+            # Apply subject condition
+            subject = criteria.get("from_") or criteria.get("subject")
+            if "subject" in criteria:
+                subject = criteria["subject"]
+                condition = rule.Conditions.Subject
+                condition.Enabled = True
+                condition.Text = [subject] if isinstance(subject, str) else subject
+
+            # Apply sender condition
+            sender = criteria.get("from")
+            if sender:
+                condition = rule.Conditions.SenderAddress
+                condition.Enabled = True
+                condition.Address = [sender] if isinstance(sender, str) else sender
+
+            # Apply hasAttachment condition
+            if criteria.get("hasAttachment"):
+                rule.Conditions.HasAttachment.Enabled = True
+
+            # Apply move-to-folder action (addLabelIds)
+            label_ids = action.get("addLabelIds")
+            if label_ids:
+                folder = self._get_folder(label_ids[0])
+                move_action = rule.Actions.MoveToFolder
+                move_action.Enabled = True
+                move_action.Folder = folder
+
+            # Apply mark-as-read action (removeLabelIds contains "UNREAD")
+            remove_ids = action.get("removeLabelIds", [])
+            if "UNREAD" in remove_ids:
+                rule.Actions.MarkAsRead.Enabled = True
+
+            # Apply forward action
+            fwd = action.get("forward")
+            if fwd:
+                fwd_action = rule.Actions.Forward
+                fwd_action.Enabled = True
+                fwd_action.Recipients.Add(fwd)
+                fwd_action.Recipients.ResolveAll()
+
+            rules.Save()
+            return OutlookComClient._rule_to_dict(rule, rules.Count)
+
+        return await self._run(_sync)
+
+    async def delete_rule(self, rule_id: str) -> None:
         def _sync() -> None:
-            try:
-                rules = self._ns.DefaultStore.GetRules()
-                index = int(filter_id)
-                rules.Remove(index)
-                rules.Save()
-            except Exception as exc:
-                raise NotImplementedError(
-                    f"Outlook COM rule deletion has limited support: {exc}"
-                ) from exc
+            rules = self._ns.DefaultStore.GetRules()
+            index = int(rule_id)
+            rules.Remove(index)
+            rules.Save()
 
         await self._run(_sync)
 
