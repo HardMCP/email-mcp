@@ -10,6 +10,7 @@ collapses to a few hundred classes — suitable as input to batch analysis or lo
 
 import json
 import re
+from difflib import SequenceMatcher
 
 from fastmcp import FastMCP
 
@@ -44,6 +45,7 @@ _RE_TIME = re.compile(r"\b\d{1,2}:\d{2}(?::\d{2})?\s*(?:AM|PM)?\b", re.IGNORECAS
 #   Seq/ref numbers:    #1234  No. 456  [789]  (ID: 012)
 #   Alpha-prefix IDs:   ABC-123  PROJ_456  (uppercase word + separator + digits)
 #   Alphanum codes:     OCU3510  OYUNCNYRATESNFL  (7+ char uppercase/digit codes, no separator)
+#   Version numbers:    1.2.3  0.45.588
 #   Long numeric IDs:   1234567890  (6+ digit standalone numbers)
 _RE_UUID = re.compile(
     r"\b[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}\b", re.IGNORECASE
@@ -67,6 +69,7 @@ def _normalize_subject(
     strip_dates: bool,
     strip_prefixes: bool,
     strip_ids: bool,
+    extra_patterns: list[re.Pattern],
 ) -> str:
     s = subject
     if strip_prefixes:
@@ -83,6 +86,8 @@ def _normalize_subject(
         s = _RE_ALPHANUM_CODE.sub("[ID]", s)
         s = _RE_VERSION.sub("[ID]", s)
         s = _RE_LONG_NUM.sub("[ID]", s)
+    for pat in extra_patterns:
+        s = pat.sub("[ID]", s)
     return _RE_WHITESPACE.sub(" ", s).strip()
 
 
@@ -105,6 +110,17 @@ def _domain(from_str: str) -> str:
 def _display(from_str: str) -> str:
     m = re.match(r'^(.+?)\s*<', from_str)
     return m.group(1).strip().strip("\"'") if m else from_str.strip()
+
+
+def _compile_patterns(raw: list[str]) -> list[re.Pattern]:
+    """Compile caller-supplied pattern strings, skipping any that are invalid."""
+    compiled = []
+    for p in raw:
+        try:
+            compiled.append(re.compile(p, re.IGNORECASE))
+        except re.error:
+            pass
+    return compiled
 
 
 # ---------------------------------------------------------------------------
@@ -140,6 +156,8 @@ async def build_classes(
     strip_dates: bool,
     strip_prefixes: bool,
     strip_ids: bool,
+    extra_patterns: list[re.Pattern],
+    merge_threshold: float = 1.0,
 ) -> list[MessageClass]:
     """Page through a folder and return deduplicated MessageClass list, count desc."""
     buckets: dict[tuple, MessageClass] = {}
@@ -159,6 +177,7 @@ async def build_classes(
                 strip_dates=strip_dates,
                 strip_prefixes=strip_prefixes,
                 strip_ids=strip_ids,
+                extra_patterns=extra_patterns,
             )
             dom = _domain(m.from_)
             to_key = _normalize_recipients(m.to)
@@ -187,7 +206,38 @@ async def build_classes(
         if len(data) < chunk:
             break  # reached end of folder
 
-    return sorted(buckets.values(), key=lambda c: c.count, reverse=True)
+    classes = sorted(buckets.values(), key=lambda c: c.count, reverse=True)
+    return _merge_similar(classes, merge_threshold)
+
+
+def _merge_similar(classes: list[MessageClass], threshold: float) -> list[MessageClass]:
+    """Second pass: merge classes whose templates are sufficiently similar.
+
+    Compares every pair sharing the same from_domain. If similarity >= threshold,
+    the lower-count class is absorbed into the higher-count one (counts summed,
+    winner keeps its template and example). O(n²) on class count, which is fine
+    since n is typically < 1000.
+    """
+    n = len(classes)
+    absorbed: set[int] = set()
+
+    for i in range(n):
+        if i in absorbed:
+            continue
+        for j in range(i + 1, n):
+            if j in absorbed:
+                continue
+            if classes[i].from_domain != classes[j].from_domain:
+                continue
+            ratio = SequenceMatcher(None, classes[i].template, classes[j].template).ratio()
+            if ratio >= threshold:
+                classes[i] = classes[i].model_copy(
+                    update={"count": classes[i].count + classes[j].count}
+                )
+                absorbed.add(j)
+
+    merged = [c for i, c in enumerate(classes) if i not in absorbed]
+    return sorted(merged, key=lambda c: c.count, reverse=True)
 
 
 # ---------------------------------------------------------------------------
@@ -202,6 +252,8 @@ def register(mcp: FastMCP, perms: PermissionConfig, client) -> None:
         strip_dates: bool = True,
         strip_prefixes: bool = True,
         strip_ids: bool = True,
+        extra_patterns: list[str] = [],
+        merge_threshold: float = 1.0,
     ) -> str:
         """Page through a folder and return deduplicated message classes as JSON.
 
@@ -215,14 +267,27 @@ def register(mcp: FastMCP, perms: PermissionConfig, client) -> None:
         - strip_ids: UUIDs, hex hashes, seq/ref numbers (#123, No. 456, [789]),
           alpha-prefix codes (ABC-123), and long numeric IDs (6+ digits)
 
+        extra_patterns accepts additional caller-supplied regex strings, each replaced
+        with [ID]. Use this for domain-specific tokens not covered by the built-ins,
+        e.g. region codes: ["\\b(NA|AP|EU|USEQ|APEM|APDM|EU-E|EU-W|ALL)\\b"]
+
+        After exact-match grouping, a second pass merges classes whose normalized
+        templates are sufficiently similar (same sender domain required).
+        merge_threshold=1.0 merges only identical templates; lower values (e.g. 0.9)
+        collapse near-duplicates like region or run variants.
+
         Args:
             folder_id: Folder to classify (default INBOX).
             max_messages: Maximum messages to page through; 0 = unlimited (default 10000).
             strip_dates: Strip date and time patterns (default True).
             strip_prefixes: Strip RE:/FW:/FWD: reply prefixes (default True).
             strip_ids: Strip system-generated identifiers (default True).
+            extra_patterns: Additional regex patterns to strip, replaced with [ID].
+            merge_threshold: Similarity threshold for merging classes (default 1.0).
         """
+        compiled = _compile_patterns(extra_patterns)
         classes = await build_classes(
-            client, folder_id, max_messages, strip_dates, strip_prefixes, strip_ids
+            client, folder_id, max_messages, strip_dates, strip_prefixes, strip_ids,
+            compiled, merge_threshold,
         )
         return json.dumps([c.model_dump() for c in classes], indent=2)
