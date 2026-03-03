@@ -16,6 +16,7 @@ from mcp_email.tools import (
     settings as settings_tools,
     batch as batch_tools,
     analysis as analysis_tools,
+    classify as classify_tools,
 )
 
 
@@ -36,3 +37,4 @@ def register_all(
     settings_tools.register(mcp, permission_config, client)
     batch_tools.register(mcp, permission_config, client)
     analysis_tools.register(mcp, permission_config, client)
+    classify_tools.register(mcp, permission_config, client)
