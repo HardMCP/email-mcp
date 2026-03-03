@@ -738,7 +738,7 @@ class OutlookComClient(EmailClient, BaseClient):
 
         return await self._run(_sync)
 
-    async def create_rule(self, criteria: dict, action: dict) -> dict:
+    async def create_rule(self, criteria: dict, action: dict, exceptions: dict | None = None) -> dict:
         def _sync() -> dict:
             rules = self._ns.DefaultStore.GetRules()
             name = criteria.get("name", "MCP Rule")
@@ -762,6 +762,19 @@ class OutlookComClient(EmailClient, BaseClient):
             # Apply hasAttachment condition
             if criteria.get("hasAttachment"):
                 rule.Conditions.HasAttachment.Enabled = True
+
+            # Apply exceptions (Outlook-specific — provider-agnostic callers pass via criteria dict)
+            exc = exceptions or criteria.get("exceptions") or {}
+            exc_subject = exc.get("subject")
+            if exc_subject:
+                exc_cond = rule.Exceptions.Subject
+                exc_cond.Enabled = True
+                exc_cond.Text = [exc_subject] if isinstance(exc_subject, str) else exc_subject
+            exc_to_or_cc = exc.get("to_or_cc")
+            if exc_to_or_cc:
+                exc_cond = rule.Exceptions.RecipientAddress
+                exc_cond.Enabled = True
+                exc_cond.Address = [exc_to_or_cc] if isinstance(exc_to_or_cc, str) else exc_to_or_cc
 
             # Apply move-to-folder action (addLabelIds)
             label_ids = action.get("addLabelIds")

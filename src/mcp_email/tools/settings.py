@@ -33,12 +33,21 @@ def register(mcp: FastMCP, perms: PermissionConfig, client) -> None:
 
         Args:
             criteria: Filter matching criteria (e.g. {"from": "user@example.com", "subject": "invoice"}).
+                      Outlook only — include an "exceptions" key to prevent the rule from firing:
+                        "exceptions": {
+                          "subject": ["RE:", "FW:", "FWD:"],
+                          "to_or_cc": ["me@example.com"]
+                        }
             action: Actions to perform on matches (e.g. {"addLabelIds": ["IMPORTANT"], "removeLabelIds": ["UNREAD"]}).
         """
+        exceptions = criteria.pop("exceptions", None)
         validated_criteria = RuleCriteria(**criteria)
+        criteria_dict = validated_criteria.model_dump(by_alias=True, exclude_none=True)
+        if exceptions:
+            criteria_dict["exceptions"] = exceptions
         validated_action = RuleAction(**action)
         data = await client.create_rule(
-            validated_criteria.model_dump(by_alias=True, exclude_none=True),
+            criteria_dict,
             validated_action.model_dump(by_alias=True, exclude_none=True),
         )
         return str(Rule(**data))
