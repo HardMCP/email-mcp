@@ -25,10 +25,12 @@ from hardmcp.server import tool_with_permission
 
 _RE_PREFIX = re.compile(r"^(?:RE|FW|FWD|AW|ANT|VS):\s*", re.IGNORECASE)
 
-# Dates: ISO (2025-03-01, 2025/03/01), US (03/01/2025), written (Mar 1 2025, 01 Mar 2025)
+# Dates: ISO (2025-03-01, 2025/03/01), US (03/01/2025),
+#        written (Mar 1 2025, 01 Mar 2025), dash-mon (27-Feb-2026)
 _RE_DATE = re.compile(
     r"\b\d{4}[-/]\d{2}[-/]\d{2}\b"
     r"|\b\d{1,2}/\d{1,2}/\d{4}\b"
+    r"|\b\d{1,2}-(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)-\d{4}\b"
     r"|\b(?:\d{1,2}\s+)?(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)\w*\.?\s+\d{1,2},?\s+\d{4}\b",
     re.IGNORECASE,
 )
@@ -39,6 +41,7 @@ _RE_TIME = re.compile(r"\b\d{1,2}:\d{2}(?::\d{2})?\s*(?:AM|PM)?\b", re.IGNORECAS
 #   Hex hashes:         a3f9b2c1deaf  (git commits, content hashes — 8+ contiguous hex chars)
 #   Seq/ref numbers:    #1234  No. 456  [789]  (ID: 012)
 #   Alpha-prefix IDs:   ABC-123  PROJ_456  (uppercase word + separator + digits)
+#   Alphanum codes:     OCU3510  OYUNCNYRATESNFL  (7+ char uppercase/digit codes, no separator)
 #   Long numeric IDs:   1234567890  (6+ digit standalone numbers)
 _RE_UUID = re.compile(
     r"\b[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}\b", re.IGNORECASE
@@ -46,6 +49,7 @@ _RE_UUID = re.compile(
 _RE_HEX_HASH = re.compile(r"\b[0-9a-f]{8,}\b", re.IGNORECASE)
 _RE_SEQ_NUM = re.compile(r"(?:#|[Nn]o\.?\s*)\d+|\[\d+\]|\(ID:?\s*\d+\)")
 _RE_ALPHA_ID = re.compile(r"\b[A-Z]{2,12}[-_]\d+\b")
+_RE_ALPHANUM_CODE = re.compile(r"\b[A-Z][A-Z0-9]{6,}\b")
 _RE_LONG_NUM = re.compile(r"\b\d{6,}\b")
 
 _RE_WHITESPACE = re.compile(r"\s+")
@@ -73,6 +77,7 @@ def _normalize_subject(
         s = _RE_HEX_HASH.sub("[ID]", s)
         s = _RE_SEQ_NUM.sub("[ID]", s)
         s = _RE_ALPHA_ID.sub("[ID]", s)
+        s = _RE_ALPHANUM_CODE.sub("[ID]", s)
         s = _RE_LONG_NUM.sub("[ID]", s)
     return _RE_WHITESPACE.sub(" ", s).strip()
 
