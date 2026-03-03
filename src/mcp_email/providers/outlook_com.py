@@ -95,13 +95,48 @@ class OutlookComClient(EmailClient, BaseClient):
             "total_count": folder.Items.Count,
         }
 
+    @staticmethod
+    def _resolve_recipient(r) -> str:
+        """Resolve a Recipient to SMTP address, falling back to display name."""
+        try:
+            entry = r.AddressEntry
+            if entry.Type == "EX":
+                user = entry.GetExchangeUser()
+                if user:
+                    smtp = user.PrimarySmtpAddress
+                    if smtp:
+                        return smtp
+            elif entry.Type == "SMTP":
+                return entry.Address
+        except Exception:
+            pass
+        try:
+            name = r.Name
+            if name:
+                return name
+        except Exception:
+            pass
+        return r.Address or ""
+
     def _mail_to_dict(self, item) -> dict:
         """Convert an Outlook MailItem to a dict."""
+        to, cc, bcc = [], [], []
+        if item.Recipients:
+            for r in item.Recipients:
+                addr = OutlookComClient._resolve_recipient(r)
+                rtype = getattr(r, "Type", 1)
+                if rtype == 2:
+                    cc.append(addr)
+                elif rtype == 3:
+                    bcc.append(addr)
+                else:
+                    to.append(addr)
         return {
             "id": item.EntryID,
             "subject": item.Subject or "",
             "from_": str(item.SenderEmailAddress or ""),
-            "to": [r.Address for r in item.Recipients] if item.Recipients else [],
+            "to": to,
+            "cc": cc,
             "date": str(item.ReceivedTime) if item.ReceivedTime else "",
             "body_text": item.Body or "",
             "body_html": item.HTMLBody or "",
