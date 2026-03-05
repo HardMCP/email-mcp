@@ -18,6 +18,10 @@ OL_FOLDER_SENT = 5
 OL_FOLDER_DELETED = 3
 OL_FOLDER_JUNK = 23
 
+# Outlook rule type constants (OlRuleType)
+OL_RULE_RECEIVE = 1
+OL_RULE_SEND = 2
+
 # Outlook item types
 OL_MAIL_ITEM = 43
 
@@ -65,7 +69,12 @@ class OutlookComClient(EmailClient, BaseClient):
     # ------------------------------------------------------------------
 
     def _get_folder(self, folder_id: str):
-        """Get a folder by ID (name or default folder type)."""
+        """Get a folder by ID (name or default folder type).
+
+        Searches by exact name match (first hit wins) or by EntryID anywhere in
+        the full folder tree — so deeply-nested folders like Inbox/Risk/VaR are
+        always reachable via their EntryID.
+        """
         defaults = {
             "INBOX": OL_FOLDER_INBOX,
             "Drafts": OL_FOLDER_DRAFTS,
@@ -75,15 +84,40 @@ class OutlookComClient(EmailClient, BaseClient):
         }
         if folder_id in defaults:
             return self._ns.GetDefaultFolder(defaults[folder_id])
-        # Search by name or EntryID in root folders
+
         root = self._ns.GetDefaultFolder(OL_FOLDER_INBOX).Parent
-        for folder in root.Folders:
-            if folder.Name == folder_id or folder.EntryID == folder_id:
-                return folder
-            # Check one level of subfolders
-            for sub in folder.Folders:
-                if sub.Name == folder_id or sub.EntryID == folder_id:
-                    return sub
+
+        # Determine if caller is using an EntryID (long hex string) or a name.
+        # EntryIDs are matched recursively anywhere in the tree; names are
+        # matched shallowly (first top-level or direct-inbox-child hit) to
+        # preserve previous behaviour and avoid ambiguity.
+        is_entry_id = len(folder_id) > 40 and all(
+            c in "0123456789ABCDEFabcdef" for c in folder_id
+        )
+
+        if is_entry_id:
+            # Recursive EntryID search across the full tree.
+            def _find_by_id(parent) -> object | None:
+                for f in parent.Folders:
+                    if f.EntryID == folder_id:
+                        return f
+                    found = _find_by_id(f)
+                    if found is not None:
+                        return found
+                return None
+
+            result = _find_by_id(root)
+            if result is not None:
+                return result
+        else:
+            # Shallow name search: top-level first, then one level of subfolders.
+            for folder in root.Folders:
+                if folder.Name == folder_id:
+                    return folder
+                for sub in folder.Folders:
+                    if sub.Name == folder_id:
+                        return sub
+
         raise ValueError(f"Folder not found: {folder_id}")
 
     def _folder_to_dict(self, folder) -> dict:
@@ -777,7 +811,7 @@ class OutlookComClient(EmailClient, BaseClient):
         def _sync() -> dict:
             rules = self._ns.DefaultStore.GetRules()
             name = criteria.get("name", "MCP Rule")
-            rule = rules.Create(name, 0)  # 0 = olRuleReceive
+            rule = rules.Create(name, OL_RULE_RECEIVE)
 
             # Apply subject condition
             subject = criteria.get("from_") or criteria.get("subject")
@@ -819,10 +853,9 @@ class OutlookComClient(EmailClient, BaseClient):
                 move_action.Enabled = True
                 move_action.Folder = folder
 
-            # Apply mark-as-read action (removeLabelIds contains "UNREAD")
-            remove_ids = action.get("removeLabelIds", [])
-            if "UNREAD" in remove_ids:
-                rule.Actions.MarkAsRead.Enabled = True
+            # MarkAsRead is NOT programmatically creatable for new rules via the COM
+            # object model — only supported on existing Wizard-created rules.
+            # Attempting to set it on a new rule raises AttributeError and blocks Save().
 
             # Apply forward action
             fwd = action.get("forward")
