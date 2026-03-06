@@ -1203,12 +1203,28 @@ class OutlookComClient(EmailClient, BaseClient):
                      condition.Recipients.Item(i).Resolved)
                     for i in range(1, condition.Recipients.Count + 1)
                 ]
+                _cond_names = [
+                    "Account", "AnyCategory", "Body", "BodyOrSubject", "Category",
+                    "CC", "FormName", "From", "FromAnyRSSFeed", "FromRSSFeed",
+                    "HasAttachment", "Importance", "MeetingInviteOrUpdate",
+                    "MessageHeader", "NotTo", "OnlyToMe", "RecipientAddress",
+                    "SenderAddress", "SenderInAddressList", "SentTo", "Subject",
+                    "To", "ToOrCc",
+                ]
+                _enabled_conds = []
+                for _cn in _cond_names:
+                    try:
+                        if getattr(rule.Conditions, _cn).Enabled:
+                            _enabled_conds.append(_cn)
+                    except Exception:
+                        pass
                 try:
                     condition.Enabled = True
                 except Exception as _ce:
                     raise Exception(
                         f"From.Enabled=True failed: {_ce}. "
-                        f"ResolveAll={resolved}, recipients={recip_states}"
+                        f"ResolveAll={resolved}, recipients={recip_states}, "
+                        f"already_enabled_conditions={_enabled_conds}"
                     ) from _ce
 
             # HasAttachment condition
