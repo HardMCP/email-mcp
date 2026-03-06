@@ -1179,17 +1179,7 @@ class OutlookComClient(EmailClient, BaseClient):
             name = criteria.get("name", "MCP Rule")
             rule = rules.Create(name, OL_RULE_RECEIVE)
 
-            # Subject condition — TextRuleCondition
-            if "subject" in criteria:
-                subject = criteria["subject"]
-                condition = rule.Conditions.Subject
-                condition.Text = [subject] if isinstance(subject, str) else subject
-                condition.Enabled = True
-
-            # Sender condition — From is ToOrFromRuleCondition; add via Recipients collection.
-            # SenderAddress (AddressRuleCondition) is client-only and blocked by Exchange
-            # AllowClientRules=False; attempting it and catching leaves a partially-enabled
-            # state that conflicts with From. Use From exclusively (server-side).
+            # DEBUG: try From BEFORE Subject to test ordering sensitivity
             sender = criteria.get("from")
             if sender:
                 sender_list = [sender] if isinstance(sender, str) else sender
@@ -1203,29 +1193,23 @@ class OutlookComClient(EmailClient, BaseClient):
                      condition.Recipients.Item(i).Resolved)
                     for i in range(1, condition.Recipients.Count + 1)
                 ]
-                _cond_names = [
-                    "Account", "AnyCategory", "Body", "BodyOrSubject", "Category",
-                    "CC", "FormName", "From", "FromAnyRSSFeed", "FromRSSFeed",
-                    "HasAttachment", "Importance", "MeetingInviteOrUpdate",
-                    "MessageHeader", "NotTo", "OnlyToMe", "RecipientAddress",
-                    "SenderAddress", "SenderInAddressList", "SentTo", "Subject",
-                    "To", "ToOrCc",
-                ]
-                _enabled_conds = []
-                for _cn in _cond_names:
-                    try:
-                        if getattr(rule.Conditions, _cn).Enabled:
-                            _enabled_conds.append(_cn)
-                    except Exception:
-                        pass
                 try:
                     condition.Enabled = True
                 except Exception as _ce:
                     raise Exception(
-                        f"From.Enabled=True failed: {_ce}. "
-                        f"ResolveAll={resolved}, recipients={recip_states}, "
-                        f"already_enabled_conditions={_enabled_conds}"
+                        f"From.Enabled=True failed (before Subject): {_ce}. "
+                        f"ResolveAll={resolved}, recipients={recip_states}"
                     ) from _ce
+
+            # Subject condition — TextRuleCondition
+            if "subject" in criteria:
+                subject = criteria["subject"]
+                condition = rule.Conditions.Subject
+                condition.Text = [subject] if isinstance(subject, str) else subject
+                try:
+                    condition.Enabled = True
+                except Exception as _ce:
+                    raise Exception(f"Subject.Enabled=True failed (after From): {_ce}") from _ce
 
             # HasAttachment condition
             if criteria.get("hasAttachment"):
