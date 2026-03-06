@@ -1179,37 +1179,28 @@ class OutlookComClient(EmailClient, BaseClient):
             name = criteria.get("name", "MCP Rule")
             rule = rules.Create(name, OL_RULE_RECEIVE)
 
-            # DEBUG: try From BEFORE Subject to test ordering sensitivity
-            sender = criteria.get("from")
-            if sender:
-                sender_list = [sender] if isinstance(sender, str) else sender
-                condition = rule.Conditions.From  # ToOrFromRuleCondition
-                for addr in sender_list:
-                    condition.Recipients.Add(addr)
-                resolved = condition.Recipients.ResolveAll()
-                recip_states = [
-                    (condition.Recipients.Item(i).Name,
-                     condition.Recipients.Item(i).Address,
-                     condition.Recipients.Item(i).Resolved)
-                    for i in range(1, condition.Recipients.Count + 1)
-                ]
-                try:
-                    condition.Enabled = True
-                except Exception as _ce:
-                    raise Exception(
-                        f"From.Enabled=True failed (before Subject): {_ce}. "
-                        f"ResolveAll={resolved}, recipients={recip_states}"
-                    ) from _ce
-
             # Subject condition — TextRuleCondition
             if "subject" in criteria:
                 subject = criteria["subject"]
                 condition = rule.Conditions.Subject
                 condition.Text = [subject] if isinstance(subject, str) else subject
+                condition.Enabled = True
+
+            # DEBUG: test SenderAddress (AddressRuleCondition, client-side text match)
+            # With EnsureDispatch (early binding) .Address setter should now work.
+            # From (ToOrFromRuleCondition) fails unconditionally — trying SenderAddress instead.
+            sender = criteria.get("from")
+            if sender:
+                sender_list = [sender] if isinstance(sender, str) else sender
+                condition = rule.Conditions.SenderAddress  # AddressRuleCondition
+                condition.Address = sender_list
                 try:
                     condition.Enabled = True
                 except Exception as _ce:
-                    raise Exception(f"Subject.Enabled=True failed (after From): {_ce}") from _ce
+                    raise Exception(
+                        f"SenderAddress.Enabled=True failed: {_ce}. "
+                        f"sender_list={sender_list}"
+                    ) from _ce
 
             # HasAttachment condition
             if criteria.get("hasAttachment"):
