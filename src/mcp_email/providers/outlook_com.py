@@ -1186,6 +1186,9 @@ class OutlookComClient(EmailClient, BaseClient):
                 condition.Text = [subject] if isinstance(subject, str) else subject
                 condition.Enabled = True
 
+            # DEBUG: log IsLocalRule immediately after creation
+            _is_local = rule.IsLocalRule
+
             # DEBUG: test SenderAddress (AddressRuleCondition, client-side text match)
             # With EnsureDispatch (early binding) .Address setter should now work.
             # From (ToOrFromRuleCondition) fails unconditionally — trying SenderAddress instead.
@@ -1199,7 +1202,7 @@ class OutlookComClient(EmailClient, BaseClient):
                 except Exception as _ce:
                     raise Exception(
                         f"SenderAddress.Enabled=True failed: {_ce}. "
-                        f"sender_list={sender_list}"
+                        f"sender_list={sender_list}, IsLocalRule={_is_local}"
                     ) from _ce
 
             # HasAttachment condition
