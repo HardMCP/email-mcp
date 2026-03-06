@@ -813,20 +813,19 @@ class OutlookComClient(EmailClient, BaseClient):
             name = criteria.get("name", "MCP Rule")
             rule = rules.Create(name, OL_RULE_RECEIVE)
 
-            # Apply subject condition
-            subject = criteria.get("from_") or criteria.get("subject")
+            # Apply subject condition (set Text before Enabled — Outlook validates on enable)
             if "subject" in criteria:
                 subject = criteria["subject"]
                 condition = rule.Conditions.Subject
-                condition.Enabled = True
                 condition.Text = [subject] if isinstance(subject, str) else subject
+                condition.Enabled = True
 
-            # Apply sender condition
+            # Apply sender condition (set Address before Enabled — Outlook validates on enable)
             sender = criteria.get("from")
             if sender:
                 condition = rule.Conditions.SenderAddress
-                condition.Enabled = True
                 condition.Address = [sender] if isinstance(sender, str) else sender
+                condition.Enabled = True
 
             # Apply hasAttachment condition
             if criteria.get("hasAttachment"):
@@ -837,21 +836,21 @@ class OutlookComClient(EmailClient, BaseClient):
             exc_subject = exc.get("subject")
             if exc_subject:
                 exc_cond = rule.Exceptions.Subject
-                exc_cond.Enabled = True
                 exc_cond.Text = [exc_subject] if isinstance(exc_subject, str) else exc_subject
+                exc_cond.Enabled = True
             exc_to_or_cc = exc.get("to_or_cc")
             if exc_to_or_cc:
                 exc_cond = rule.Exceptions.RecipientAddress
-                exc_cond.Enabled = True
                 exc_cond.Address = [exc_to_or_cc] if isinstance(exc_to_or_cc, str) else exc_to_or_cc
+                exc_cond.Enabled = True
 
-            # Apply move-to-folder action (addLabelIds)
+            # Apply move-to-folder action (set Folder before Enabled — Outlook validates on enable)
             label_ids = action.get("addLabelIds")
             if label_ids:
                 folder = self._get_folder(label_ids[0])
                 move_action = rule.Actions.MoveToFolder
-                move_action.Enabled = True
                 move_action.Folder = folder
+                move_action.Enabled = True
 
             # MarkAsRead is NOT programmatically creatable for new rules via the COM
             # object model — only supported on existing Wizard-created rules.
