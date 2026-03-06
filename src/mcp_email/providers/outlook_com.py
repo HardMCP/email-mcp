@@ -1,4 +1,19 @@
-"""Outlook Email client via COM automation (Windows only)."""
+"""Outlook Email client via COM automation (Windows only).
+
+Uses pywin32 (win32com.client) to drive a locally-running Outlook instance over
+COM.  All COM calls are marshalled onto a single STA thread so that Outlook's
+apartment-threading requirements are met.
+
+Key Outlook VBA / COM references
+---------------------------------
+Application:      https://learn.microsoft.com/en-us/office/vba/api/outlook.application
+NameSpace (MAPI): https://learn.microsoft.com/en-us/office/vba/api/outlook.namespace
+MAPIFolder:       https://learn.microsoft.com/en-us/office/vba/api/outlook.mapifolder
+MailItem:         https://learn.microsoft.com/en-us/office/vba/api/outlook.mailitem
+Items collection: https://learn.microsoft.com/en-us/office/vba/api/outlook.items
+Rules object model overview:
+  https://learn.microsoft.com/en-us/office/vba/outlook/how-to/rules/managing-rules-in-the-outlook-object-model
+"""
 
 from __future__ import annotations
 
@@ -11,29 +26,41 @@ from hardmcp.config import ProviderConfig
 from mcp_email.client import EmailClient
 
 
-# Outlook folder type constants
-OL_FOLDER_INBOX = 6
-OL_FOLDER_DRAFTS = 16
-OL_FOLDER_SENT = 5
-OL_FOLDER_DELETED = 3
-OL_FOLDER_JUNK = 23
+# OlDefaultFolders — https://learn.microsoft.com/en-us/office/vba/api/outlook.oldefaultfolders
+OL_FOLDER_INBOX = 6    # olFolderInbox
+OL_FOLDER_DRAFTS = 16  # olFolderDrafts
+OL_FOLDER_SENT = 5     # olFolderSentMail
+OL_FOLDER_DELETED = 3  # olFolderDeletedItems
+OL_FOLDER_JUNK = 23    # olFolderJunk
 
-# Outlook rule type constants (OlRuleType)
-OL_RULE_RECEIVE = 1
-OL_RULE_SEND = 2
+# OlRuleType — https://learn.microsoft.com/en-us/office/vba/api/outlook.olruletype
+OL_RULE_RECEIVE = 1  # olRuleReceive
+OL_RULE_SEND = 2     # olRuleSend
 
-# Outlook item types
-OL_MAIL_ITEM = 43
+# OlObjectClass — https://learn.microsoft.com/en-us/office/vba/api/outlook.olobjectclass
+OL_MAIL_ITEM = 43  # olMail
 
-# Outlook flag constants
-OL_NO_FLAG = 0
-OL_FLAG_MARKED = 2
+# OlFlagStatus — https://learn.microsoft.com/en-us/office/vba/api/outlook.olflagstatus
+OL_NO_FLAG = 0     # olNoFlag
+OL_FLAG_MARKED = 2  # olFlagMarked
 
-# Outlook body format
-OL_FORMAT_HTML = 2
-OL_FORMAT_PLAIN = 1
+# OlBodyFormat — https://learn.microsoft.com/en-us/office/vba/api/outlook.olbodyformat
+OL_FORMAT_HTML = 2   # olFormatHTML
+OL_FORMAT_PLAIN = 1  # olFormatPlain
 
-# MAPI header property tag
+# OlAttachmentType — https://learn.microsoft.com/en-us/office/vba/api/outlook.olattachmenttype
+OL_ATTACHMENT_BY_VALUE = 1      # olByValue  — ordinary file attachment
+OL_ATTACHMENT_BY_REFERENCE = 4  # olByReference — shortcut/link
+OL_ATTACHMENT_EMBEDDED = 5      # olEmbeddeditem — embedded message
+OL_ATTACHMENT_OLE = 6           # olOLE — embedded OLE object
+
+# OlMailRecipientType — https://learn.microsoft.com/en-us/office/vba/api/outlook.olmailrecipienttype
+OL_RECIPIENT_TO = 1   # olTo
+OL_RECIPIENT_CC = 2   # olCC
+OL_RECIPIENT_BCC = 3  # olBCC
+
+# MAPI named property tag for raw transport headers (PT_UNICODE, 0x007D)
+# https://learn.microsoft.com/en-us/office/client-developer/outlook/mapi/pidtagtransportmessageheaders-canonical-property
 PR_TRANSPORT_MESSAGE_HEADERS = "http://schemas.microsoft.com/mapi/proptag/0x007D001F"
 
 
@@ -121,7 +148,11 @@ class OutlookComClient(EmailClient, BaseClient):
         raise ValueError(f"Folder not found: {folder_id}")
 
     def _folder_to_dict(self, folder) -> dict:
-        """Convert an Outlook folder to a dict."""
+        """Convert an Outlook MAPIFolder COM object to a plain dict.
+
+        MAPIFolder: https://learn.microsoft.com/en-us/office/vba/api/outlook.mapifolder
+        Properties used: EntryID, Name, UnReadItemCount, Items.Count
+        """
         return {
             "id": folder.EntryID,
             "name": folder.Name,
@@ -131,7 +162,19 @@ class OutlookComClient(EmailClient, BaseClient):
 
     @staticmethod
     def _resolve_recipient(r) -> str:
-        """Resolve a Recipient to SMTP address, falling back to display name."""
+        """Resolve a Recipient COM object to an SMTP address string.
+
+        For Exchange recipients (AddressEntry.Type == "EX") we follow the
+        AddressEntry → ExchangeUser → PrimarySmtpAddress chain.  For plain
+        SMTP recipients we return AddressEntry.Address directly.  Falls back
+        to Recipient.Name then Recipient.Address on any failure.
+
+        Recipient:    https://learn.microsoft.com/en-us/office/vba/api/outlook.recipient
+        AddressEntry: https://learn.microsoft.com/en-us/office/vba/api/outlook.addressentry
+          .Type values: "EX" = Exchange, "SMTP" = Internet SMTP
+        ExchangeUser: https://learn.microsoft.com/en-us/office/vba/api/outlook.exchangeuser
+          .PrimarySmtpAddress — the routable SMTP address for an Exchange mailbox
+        """
         try:
             entry = r.AddressEntry
             if entry.Type == "EX":
@@ -153,15 +196,24 @@ class OutlookComClient(EmailClient, BaseClient):
         return r.Address or ""
 
     def _mail_to_dict(self, item) -> dict:
-        """Convert an Outlook MailItem to a dict."""
+        """Convert an Outlook MailItem COM object to a plain dict.
+
+        MailItem:          https://learn.microsoft.com/en-us/office/vba/api/outlook.mailitem
+        OlMailRecipientType (Recipient.Type):
+          https://learn.microsoft.com/en-us/office/vba/api/outlook.olmailrecipienttype
+          1 = olTo, 2 = olCC, 3 = olBCC
+        OlFlagStatus (FlagStatus):
+          https://learn.microsoft.com/en-us/office/vba/api/outlook.olflagstatus
+          0 = olNoFlag, 2 = olFlagMarked
+        """
         to, cc, bcc = [], [], []
         if item.Recipients:
             for r in item.Recipients:
                 addr = OutlookComClient._resolve_recipient(r)
-                rtype = getattr(r, "Type", 1)
-                if rtype == 2:
+                rtype = getattr(r, "Type", OL_RECIPIENT_TO)
+                if rtype == OL_RECIPIENT_CC:
                     cc.append(addr)
-                elif rtype == 3:
+                elif rtype == OL_RECIPIENT_BCC:
                     bcc.append(addr)
                 else:
                     to.append(addr)
@@ -184,7 +236,12 @@ class OutlookComClient(EmailClient, BaseClient):
         }
 
     def _draft_to_dict(self, item) -> dict:
-        """Convert a draft MailItem to a dict."""
+        """Convert a draft MailItem COM object to a plain dict.
+
+        Same object type as a sent/received message; no ReceivedTime or
+        ConversationID on unsent items.
+        MailItem: https://learn.microsoft.com/en-us/office/vba/api/outlook.mailitem
+        """
         return {
             "id": item.EntryID,
             "subject": item.Subject or "",
@@ -195,16 +252,29 @@ class OutlookComClient(EmailClient, BaseClient):
         }
 
     def _attachment_to_dict(self, att, index: int) -> dict:
-        """Convert an Outlook Attachment to a dict."""
+        """Convert an Outlook Attachment COM object to a plain dict.
+
+        Attachment:      https://learn.microsoft.com/en-us/office/vba/api/outlook.attachment
+        OlAttachmentType (att.Type):
+          https://learn.microsoft.com/en-us/office/vba/api/outlook.olattachmenttype
+          1 = olByValue (file), 4 = olByReference (link),
+          5 = olEmbeddeditem (embedded message), 6 = olOLE
+
+        Note: ``attachment_type`` is an OlAttachmentType integer, NOT a MIME
+        content-type string.  Use Attachment.FileName extension to infer MIME type.
+        """
         return {
             "id": str(index),
             "filename": att.FileName or "",
             "size": att.Size if hasattr(att, "Size") else 0,
-            "content_type": att.Type if hasattr(att, "Type") else "",
+            "attachment_type": att.Type if hasattr(att, "Type") else 0,
         }
 
     def _collect_folders(self, parent, results: list[dict]) -> None:
-        """Recursively collect all folders under *parent*."""
+        """Recursively collect all MAPIFolder objects under *parent* into *results*.
+
+        Folders collection: https://learn.microsoft.com/en-us/office/vba/api/outlook.folders
+        """
         for folder in parent.Folders:
             results.append(self._folder_to_dict(folder))
             self._collect_folders(folder, results)
@@ -214,6 +284,15 @@ class OutlookComClient(EmailClient, BaseClient):
     # ------------------------------------------------------------------
 
     async def list_folders(self) -> list[dict]:
+        """Return all folders in the mailbox as a flat list (recursive).
+
+        Walks the entire folder tree starting from the mailbox root
+        (NameSpace.GetDefaultFolder(olFolderInbox).Parent).
+
+        NameSpace.GetDefaultFolder: https://learn.microsoft.com/en-us/office/vba/api/outlook.namespace.getdefaultfolder
+        MAPIFolder.Parent:          https://learn.microsoft.com/en-us/office/vba/api/outlook.mapifolder.parent
+        Folders collection:         https://learn.microsoft.com/en-us/office/vba/api/outlook.folders
+        """
         def _sync() -> list[dict]:
             results: list[dict] = []
             root = self._ns.GetDefaultFolder(OL_FOLDER_INBOX).Parent
@@ -223,6 +302,11 @@ class OutlookComClient(EmailClient, BaseClient):
         return await self._run(_sync)
 
     async def get_folder(self, folder_id: str) -> dict:
+        """Return metadata for a single folder by name or EntryID.
+
+        NameSpace.GetDefaultFolder: https://learn.microsoft.com/en-us/office/vba/api/outlook.namespace.getdefaultfolder
+        MAPIFolder:                 https://learn.microsoft.com/en-us/office/vba/api/outlook.mapifolder
+        """
         def _sync() -> dict:
             folder = self._get_folder(folder_id)
             return self._folder_to_dict(folder)
@@ -230,6 +314,13 @@ class OutlookComClient(EmailClient, BaseClient):
         return await self._run(_sync)
 
     async def create_folder(self, name: str, parent_id: str | None = None) -> dict:
+        """Create a new folder.  Defaults to a child of the mailbox root.
+
+        Pass ``parent_id`` (name or EntryID) to nest under a specific folder,
+        e.g. ``parent_id="INBOX"`` to create under the Inbox.
+
+        Folders.Add: https://learn.microsoft.com/en-us/office/vba/api/outlook.folders.add
+        """
         def _sync() -> dict:
             if parent_id:
                 parent = self._get_folder(parent_id)
@@ -241,6 +332,10 @@ class OutlookComClient(EmailClient, BaseClient):
         return await self._run(_sync)
 
     async def rename_folder(self, folder_id: str, new_name: str) -> dict:
+        """Rename a folder by setting MAPIFolder.Name.
+
+        MAPIFolder.Name: https://learn.microsoft.com/en-us/office/vba/api/outlook.mapifolder.name
+        """
         def _sync() -> dict:
             folder = self._get_folder(folder_id)
             folder.Name = new_name
@@ -249,6 +344,10 @@ class OutlookComClient(EmailClient, BaseClient):
         return await self._run(_sync)
 
     async def delete_folder(self, folder_id: str) -> None:
+        """Delete a folder (moves to Deleted Items).
+
+        MAPIFolder.Delete: https://learn.microsoft.com/en-us/office/vba/api/outlook.mapifolder.delete
+        """
         def _sync() -> None:
             folder = self._get_folder(folder_id)
             folder.Delete()
@@ -262,13 +361,22 @@ class OutlookComClient(EmailClient, BaseClient):
     async def list_messages(
         self, folder_id: str, limit: int = 50, offset: int = 0
     ) -> list[dict]:
+        """Return messages from a folder sorted by ReceivedTime descending.
+
+        Skips non-MailItem entries (calendar, contacts, etc.) by checking
+        MailItem.Class == olMail (43).  The Items collection is 1-indexed.
+
+        Items collection: https://learn.microsoft.com/en-us/office/vba/api/outlook.items
+        Items.Sort:       https://learn.microsoft.com/en-us/office/vba/api/outlook.items.sort
+        OlObjectClass:    https://learn.microsoft.com/en-us/office/vba/api/outlook.olobjectclass
+        """
         def _sync() -> list[dict]:
             folder = self._get_folder(folder_id)
             items = folder.Items
             items.Sort("[ReceivedTime]", True)
             results: list[dict] = []
             count = items.Count
-            start = offset + 1  # COM is 1-indexed
+            start = offset + 1  # COM collections are 1-indexed
             end = min(offset + limit, count)
             for i in range(start, end + 1):
                 try:
@@ -282,6 +390,11 @@ class OutlookComClient(EmailClient, BaseClient):
         return await self._run(_sync)
 
     async def get_message(self, message_id: str) -> dict:
+        """Return a single message by its EntryID.
+
+        NameSpace.GetItemFromID: https://learn.microsoft.com/en-us/office/vba/api/outlook.namespace.getitemfromid
+        MailItem:                https://learn.microsoft.com/en-us/office/vba/api/outlook.mailitem
+        """
         def _sync() -> dict:
             item = self._ns.GetItemFromID(message_id)
             return self._mail_to_dict(item)
@@ -289,9 +402,19 @@ class OutlookComClient(EmailClient, BaseClient):
         return await self._run(_sync)
 
     async def get_message_raw(self, message_id: str) -> str:
+        """Return the raw RFC 2822 transport headers + plain-text body.
+
+        Outlook COM does not expose a true RFC 2822 message stream.  The
+        transport headers are read via PropertyAccessor using the MAPI
+        property PR_TRANSPORT_MESSAGE_HEADERS (0x007D, PT_UNICODE).
+
+        PropertyAccessor.GetProperty:
+          https://learn.microsoft.com/en-us/office/vba/api/outlook.propertyaccessor.getproperty
+        PR_TRANSPORT_MESSAGE_HEADERS canonical property:
+          https://learn.microsoft.com/en-us/office/client-developer/outlook/mapi/pidtagtransportmessageheaders-canonical-property
+        """
         def _sync() -> str:
             item = self._ns.GetItemFromID(message_id)
-            # COM does not expose raw RFC822; return the best approximation.
             try:
                 headers = item.PropertyAccessor.GetProperty(
                     PR_TRANSPORT_MESSAGE_HEADERS
@@ -303,6 +426,16 @@ class OutlookComClient(EmailClient, BaseClient):
         return await self._run(_sync)
 
     async def get_message_headers(self, message_id: str) -> dict:
+        """Return parsed RFC 2822 headers as a {name: value} dict.
+
+        Reads PR_TRANSPORT_MESSAGE_HEADERS via PropertyAccessor and parses
+        the multi-line header block (RFC 2822 folded headers are unfolded).
+
+        PropertyAccessor.GetProperty:
+          https://learn.microsoft.com/en-us/office/vba/api/outlook.propertyaccessor.getproperty
+        PR_TRANSPORT_MESSAGE_HEADERS:
+          https://learn.microsoft.com/en-us/office/client-developer/outlook/mapi/pidtagtransportmessageheaders-canonical-property
+        """
         def _sync() -> dict:
             item = self._ns.GetItemFromID(message_id)
             try:
@@ -317,7 +450,7 @@ class OutlookComClient(EmailClient, BaseClient):
                 if not line:
                     continue
                 if line[0] in (" ", "\t") and current_key:
-                    # Continuation of previous header
+                    # Continuation of previous header (RFC 2822 folding)
                     headers[current_key] += " " + line.strip()
                 elif ":" in line:
                     key, _, value = line.partition(":")
@@ -336,6 +469,17 @@ class OutlookComClient(EmailClient, BaseClient):
         bcc: list[str] | None = None,
         html: bool = False,
     ) -> dict:
+        """Create and immediately send a new message.
+
+        Addresses are semicolon-joined strings as expected by Outlook COM.
+        BodyFormat is set explicitly alongside the body to avoid ambiguity
+        when both Body and HTMLBody are populated.
+
+        Application.CreateItem: https://learn.microsoft.com/en-us/office/vba/api/outlook.application.createitem
+        OlItemType:             https://learn.microsoft.com/en-us/office/vba/api/outlook.olitemtype
+        MailItem.Send:          https://learn.microsoft.com/en-us/office/vba/api/outlook.mailitem.send
+        OlBodyFormat:           https://learn.microsoft.com/en-us/office/vba/api/outlook.olbodyformat
+        """
         def _sync() -> dict:
             mail = self._outlook.CreateItem(OL_MAIL_ITEM)
             mail.To = "; ".join(to)
@@ -364,6 +508,12 @@ class OutlookComClient(EmailClient, BaseClient):
     async def reply_message(
         self, message_id: str, body: str, reply_all: bool = False
     ) -> dict:
+        """Reply to a message, prepending *body* before the quoted original text.
+
+        MailItem.Reply:    https://learn.microsoft.com/en-us/office/vba/api/outlook.mailitem.reply
+        MailItem.ReplyAll: https://learn.microsoft.com/en-us/office/vba/api/outlook.mailitem.replyall
+        MailItem.Send:     https://learn.microsoft.com/en-us/office/vba/api/outlook.mailitem.send
+        """
         def _sync() -> dict:
             item = self._ns.GetItemFromID(message_id)
             reply = item.ReplyAll() if reply_all else item.Reply()
@@ -380,6 +530,11 @@ class OutlookComClient(EmailClient, BaseClient):
     async def forward_message(
         self, message_id: str, to: list[str], body: str = ""
     ) -> dict:
+        """Forward a message to one or more recipients.
+
+        MailItem.Forward: https://learn.microsoft.com/en-us/office/vba/api/outlook.mailitem.forward
+        MailItem.Send:    https://learn.microsoft.com/en-us/office/vba/api/outlook.mailitem.send
+        """
         def _sync() -> dict:
             item = self._ns.GetItemFromID(message_id)
             fwd = item.Forward()
@@ -396,6 +551,13 @@ class OutlookComClient(EmailClient, BaseClient):
         return await self._run(_sync)
 
     async def move_message(self, message_id: str, folder_id: str) -> dict:
+        """Move a message to another folder.
+
+        MailItem.Move returns the moved item at its new EntryID (the original
+        EntryID is invalidated after the move).
+
+        MailItem.Move: https://learn.microsoft.com/en-us/office/vba/api/outlook.mailitem.move
+        """
         def _sync() -> dict:
             item = self._ns.GetItemFromID(message_id)
             target = self._get_folder(folder_id)
@@ -405,16 +567,27 @@ class OutlookComClient(EmailClient, BaseClient):
         return await self._run(_sync)
 
     async def trash_message(self, message_id: str) -> dict:
+        """Move a message to the Deleted Items folder.
+
+        MailItem.Delete moves the item to the Deleted Items folder (it does NOT
+        permanently delete unless the item is already in Deleted Items).
+
+        MailItem.Delete: https://learn.microsoft.com/en-us/office/vba/api/outlook.mailitem.delete
+        """
         def _sync() -> dict:
             item = self._ns.GetItemFromID(message_id)
             result = self._mail_to_dict(item)
-            item.Delete()  # Moves to Deleted Items
+            item.Delete()
             result["status"] = "trashed"
             return result
 
         return await self._run(_sync)
 
     async def untrash_message(self, message_id: str) -> dict:
+        """Move a message from Deleted Items back to the Inbox.
+
+        MailItem.Move: https://learn.microsoft.com/en-us/office/vba/api/outlook.mailitem.move
+        """
         def _sync() -> dict:
             item = self._ns.GetItemFromID(message_id)
             inbox = self._ns.GetDefaultFolder(OL_FOLDER_INBOX)
@@ -424,12 +597,16 @@ class OutlookComClient(EmailClient, BaseClient):
         return await self._run(_sync)
 
     async def delete_message(self, message_id: str) -> None:
+        """Delete a message.
+
+        MailItem.Delete moves to Deleted Items on the first call.  To
+        permanently delete, the item must already be in Deleted Items when
+        Delete() is called (standard Outlook two-step delete behaviour).
+
+        MailItem.Delete: https://learn.microsoft.com/en-us/office/vba/api/outlook.mailitem.delete
+        """
         def _sync() -> None:
             item = self._ns.GetItemFromID(message_id)
-            # First Delete() moves to Deleted Items; if already there, it
-            # permanently deletes.  We call Delete() which is the standard
-            # Outlook behaviour — a second call from the Deleted Items folder
-            # would permanently remove it.
             item.Delete()
 
         await self._run(_sync)
@@ -439,6 +616,12 @@ class OutlookComClient(EmailClient, BaseClient):
     # ------------------------------------------------------------------
 
     async def list_drafts(self, limit: int = 50) -> list[dict]:
+        """Return drafts from the Drafts folder sorted by CreationTime descending.
+
+        NameSpace.GetDefaultFolder(olFolderDrafts):
+          https://learn.microsoft.com/en-us/office/vba/api/outlook.namespace.getdefaultfolder
+        Items.Sort: https://learn.microsoft.com/en-us/office/vba/api/outlook.items.sort
+        """
         def _sync() -> list[dict]:
             folder = self._ns.GetDefaultFolder(OL_FOLDER_DRAFTS)
             items = folder.Items
@@ -448,7 +631,7 @@ class OutlookComClient(EmailClient, BaseClient):
             for i in range(1, count + 1):
                 try:
                     item = items.Item(i)
-                    if item.Class == 43:  # olMail
+                    if item.Class == OL_MAIL_ITEM:
                         results.append(self._draft_to_dict(item))
                 except Exception:
                     continue
@@ -457,6 +640,10 @@ class OutlookComClient(EmailClient, BaseClient):
         return await self._run(_sync)
 
     async def get_draft(self, draft_id: str) -> dict:
+        """Return a single draft by its EntryID.
+
+        NameSpace.GetItemFromID: https://learn.microsoft.com/en-us/office/vba/api/outlook.namespace.getitemfromid
+        """
         def _sync() -> dict:
             item = self._ns.GetItemFromID(draft_id)
             return self._draft_to_dict(item)
@@ -472,6 +659,12 @@ class OutlookComClient(EmailClient, BaseClient):
         bcc: list[str] | None = None,
         html: bool = False,
     ) -> dict:
+        """Create a new draft (unsent MailItem saved to the Drafts folder).
+
+        Application.CreateItem: https://learn.microsoft.com/en-us/office/vba/api/outlook.application.createitem
+        MailItem.Save:          https://learn.microsoft.com/en-us/office/vba/api/outlook.mailitem.save
+        OlBodyFormat:           https://learn.microsoft.com/en-us/office/vba/api/outlook.olbodyformat
+        """
         def _sync() -> dict:
             mail = self._outlook.CreateItem(OL_MAIL_ITEM)
             mail.To = "; ".join(to)
@@ -492,6 +685,11 @@ class OutlookComClient(EmailClient, BaseClient):
         return await self._run(_sync)
 
     async def update_draft(self, draft_id: str, data: dict) -> dict:
+        """Update fields on an existing draft and save.
+
+        NameSpace.GetItemFromID: https://learn.microsoft.com/en-us/office/vba/api/outlook.namespace.getitemfromid
+        MailItem.Save:           https://learn.microsoft.com/en-us/office/vba/api/outlook.mailitem.save
+        """
         def _sync() -> dict:
             item = self._ns.GetItemFromID(draft_id)
             if "to" in data:
@@ -515,6 +713,10 @@ class OutlookComClient(EmailClient, BaseClient):
         return await self._run(_sync)
 
     async def send_draft(self, draft_id: str) -> dict:
+        """Send an existing draft.
+
+        MailItem.Send: https://learn.microsoft.com/en-us/office/vba/api/outlook.mailitem.send
+        """
         def _sync() -> dict:
             item = self._ns.GetItemFromID(draft_id)
             result = self._draft_to_dict(item)
@@ -525,6 +727,10 @@ class OutlookComClient(EmailClient, BaseClient):
         return await self._run(_sync)
 
     async def delete_draft(self, draft_id: str) -> None:
+        """Delete a draft (moves to Deleted Items).
+
+        MailItem.Delete: https://learn.microsoft.com/en-us/office/vba/api/outlook.mailitem.delete
+        """
         def _sync() -> None:
             item = self._ns.GetItemFromID(draft_id)
             item.Delete()
@@ -536,6 +742,14 @@ class OutlookComClient(EmailClient, BaseClient):
     # ------------------------------------------------------------------
 
     async def list_threads(self, limit: int = 50) -> list[dict]:
+        """Return unique conversations from the Inbox, one entry per ConversationID.
+
+        Groups messages by MailItem.ConversationID.  Returns conversations in
+        order of the most recent message received.
+
+        MailItem.ConversationID:    https://learn.microsoft.com/en-us/office/vba/api/outlook.mailitem.conversationid
+        MailItem.ConversationTopic: https://learn.microsoft.com/en-us/office/vba/api/outlook.mailitem.conversationtopic
+        """
         def _sync() -> list[dict]:
             inbox = self._ns.GetDefaultFolder(OL_FOLDER_INBOX)
             items = inbox.Items
@@ -546,7 +760,7 @@ class OutlookComClient(EmailClient, BaseClient):
                     break
                 try:
                     item = items.Item(i)
-                    if item.Class != 43:  # olMail
+                    if item.Class != OL_MAIL_ITEM:
                         continue
                     conv_id = item.ConversationID if hasattr(item, "ConversationID") else ""
                     topic = item.ConversationTopic if hasattr(item, "ConversationTopic") else ""
@@ -573,33 +787,28 @@ class OutlookComClient(EmailClient, BaseClient):
         return await self._run(_sync)
 
     async def get_thread(self, thread_id: str) -> dict:
+        """Return all messages in a conversation by ConversationID.
+
+        Scans the Inbox iterating every item and matching MailItem.ConversationID.
+        A DASL/Restrict approach is not used because there is no standard MAPI
+        property that can be compared directly to the string ConversationID
+        returned by MailItem.ConversationID — PR_CONVERSATION_INDEX (0x0071,
+        PT_BINARY) is a sort-key, not an identifier.
+
+        MailItem.ConversationID: https://learn.microsoft.com/en-us/office/vba/api/outlook.mailitem.conversationid
+        Items.Restrict (DASL):   https://learn.microsoft.com/en-us/office/vba/api/outlook.items.restrict
+        """
         def _sync() -> dict:
             inbox = self._ns.GetDefaultFolder(OL_FOLDER_INBOX)
             items = inbox.Items
-            restriction = f"@SQL=\"http://schemas.microsoft.com/mapi/proptag/0x00710102\" = '{thread_id}'"
-            try:
-                filtered = items.Restrict(restriction)
-            except Exception:
-                # Fall back to iterating and matching ConversationID
-                filtered = None
-
             messages: list[dict] = []
-            if filtered and filtered.Count > 0:
-                for i in range(1, filtered.Count + 1):
-                    try:
-                        item = filtered.Item(i)
+            for i in range(1, items.Count + 1):
+                try:
+                    item = items.Item(i)
+                    if hasattr(item, "ConversationID") and item.ConversationID == thread_id:
                         messages.append(self._mail_to_dict(item))
-                    except Exception:
-                        continue
-            else:
-                # Brute-force scan
-                for i in range(1, items.Count + 1):
-                    try:
-                        item = items.Item(i)
-                        if hasattr(item, "ConversationID") and item.ConversationID == thread_id:
-                            messages.append(self._mail_to_dict(item))
-                    except Exception:
-                        continue
+                except Exception:
+                    continue
 
             return {
                 "id": thread_id,
@@ -614,6 +823,14 @@ class OutlookComClient(EmailClient, BaseClient):
     # ------------------------------------------------------------------
 
     async def list_attachments(self, message_id: str) -> list[dict]:
+        """Return all attachments on a message.
+
+        Attachments collection is 1-indexed.  ``attachment_id`` in the
+        returned dicts is the 1-based index string (not an EntryID).
+
+        Attachments: https://learn.microsoft.com/en-us/office/vba/api/outlook.attachments
+        Attachment:  https://learn.microsoft.com/en-us/office/vba/api/outlook.attachment
+        """
         def _sync() -> list[dict]:
             item = self._ns.GetItemFromID(message_id)
             results: list[dict] = []
@@ -626,14 +843,24 @@ class OutlookComClient(EmailClient, BaseClient):
         return await self._run(_sync)
 
     async def get_attachment(self, message_id: str, attachment_id: str) -> dict:
+        """Return attachment metadata and base64-encoded content.
+
+        ``attachment_id`` is the 1-based index string from list_attachments.
+        The attachment is saved to a temp file via Attachment.SaveAsFile and
+        then read back; the temp file is always deleted afterwards.
+
+        Attachment.SaveAsFile: https://learn.microsoft.com/en-us/office/vba/api/outlook.attachment.saveasfile
+        OlAttachmentType (attachment_type field):
+          https://learn.microsoft.com/en-us/office/vba/api/outlook.olattachmenttype
+        """
         def _sync() -> dict:
+            import os
+            import tempfile
+
             item = self._ns.GetItemFromID(message_id)
             index = int(attachment_id)
             att = item.Attachments.Item(index)
-            import tempfile
-            import os
 
-            # Save to a temp file to read content bytes
             tmp_path = os.path.join(tempfile.gettempdir(), att.FileName or "attachment")
             att.SaveAsFile(tmp_path)
             try:
@@ -658,6 +885,16 @@ class OutlookComClient(EmailClient, BaseClient):
     async def search_messages(
         self, query: str, folder_id: str | None = None, limit: int = 50
     ) -> list[dict]:
+        """Search messages in a folder by subject or body using a DASL restriction.
+
+        Primary filter uses DASL @SQL syntax against httpmail subject and body
+        schemas.  Falls back to a simple DAV [Subject] = filter, then to the
+        full item set if both fail.
+
+        Items.Restrict:   https://learn.microsoft.com/en-us/office/vba/api/outlook.items.restrict
+        DASL filter reference:
+          https://learn.microsoft.com/en-us/office/client-developer/outlook/pia/filtering-items-using-query-keywords
+        """
         def _sync() -> list[dict]:
             if folder_id:
                 folder = self._get_folder(folder_id)
@@ -665,7 +902,6 @@ class OutlookComClient(EmailClient, BaseClient):
                 folder = self._ns.GetDefaultFolder(OL_FOLDER_INBOX)
 
             items = folder.Items
-            # Build a DASL restriction for subject or body containing the query
             escaped = query.replace("'", "''")
             restriction = (
                 f"@SQL=\"urn:schemas:httpmail:subject\" LIKE '%{escaped}%' OR "
@@ -674,7 +910,6 @@ class OutlookComClient(EmailClient, BaseClient):
             try:
                 filtered = items.Restrict(restriction)
             except Exception:
-                # Fall back to simple subject filter
                 try:
                     filtered = items.Restrict(f"[Subject] = '{escaped}'")
                 except Exception:
@@ -698,6 +933,11 @@ class OutlookComClient(EmailClient, BaseClient):
     # ------------------------------------------------------------------
 
     async def mark_read(self, message_id: str) -> dict:
+        """Mark a message as read (MailItem.UnRead = False).
+
+        MailItem.UnRead: https://learn.microsoft.com/en-us/office/vba/api/outlook.mailitem.unread
+        MailItem.Save:   https://learn.microsoft.com/en-us/office/vba/api/outlook.mailitem.save
+        """
         def _sync() -> dict:
             item = self._ns.GetItemFromID(message_id)
             item.UnRead = False
@@ -707,6 +947,11 @@ class OutlookComClient(EmailClient, BaseClient):
         return await self._run(_sync)
 
     async def mark_unread(self, message_id: str) -> dict:
+        """Mark a message as unread (MailItem.UnRead = True).
+
+        MailItem.UnRead: https://learn.microsoft.com/en-us/office/vba/api/outlook.mailitem.unread
+        MailItem.Save:   https://learn.microsoft.com/en-us/office/vba/api/outlook.mailitem.save
+        """
         def _sync() -> dict:
             item = self._ns.GetItemFromID(message_id)
             item.UnRead = True
@@ -716,6 +961,12 @@ class OutlookComClient(EmailClient, BaseClient):
         return await self._run(_sync)
 
     async def flag_message(self, message_id: str) -> dict:
+        """Flag a message for follow-up (FlagStatus = olFlagMarked = 2).
+
+        MailItem.FlagStatus: https://learn.microsoft.com/en-us/office/vba/api/outlook.mailitem.flagstatus
+        OlFlagStatus:        https://learn.microsoft.com/en-us/office/vba/api/outlook.olflagstatus
+        MailItem.Save:       https://learn.microsoft.com/en-us/office/vba/api/outlook.mailitem.save
+        """
         def _sync() -> dict:
             item = self._ns.GetItemFromID(message_id)
             item.FlagStatus = OL_FLAG_MARKED
@@ -725,6 +976,12 @@ class OutlookComClient(EmailClient, BaseClient):
         return await self._run(_sync)
 
     async def unflag_message(self, message_id: str) -> dict:
+        """Remove the follow-up flag from a message (FlagStatus = olNoFlag = 0).
+
+        MailItem.FlagStatus: https://learn.microsoft.com/en-us/office/vba/api/outlook.mailitem.flagstatus
+        OlFlagStatus:        https://learn.microsoft.com/en-us/office/vba/api/outlook.olflagstatus
+        MailItem.Save:       https://learn.microsoft.com/en-us/office/vba/api/outlook.mailitem.save
+        """
         def _sync() -> dict:
             item = self._ns.GetItemFromID(message_id)
             item.FlagStatus = OL_NO_FLAG
@@ -739,18 +996,32 @@ class OutlookComClient(EmailClient, BaseClient):
 
     @staticmethod
     def _rule_to_dict(rule, index: int) -> dict:
-        """Decompose an Outlook COM rule into canonical criteria/action format."""
+        """Decompose an Outlook COM Rule object into canonical criteria/action format.
+
+        Rule:           https://learn.microsoft.com/en-us/office/vba/api/outlook.rule
+        RuleConditions: https://learn.microsoft.com/en-us/office/vba/api/outlook.ruleconditions
+        RuleActions:    https://learn.microsoft.com/en-us/office/vba/api/outlook.ruleactions
+        """
         criteria: dict = {}
         action: dict = {}
 
         # --- Conditions -> criteria ---
+        # TextRuleCondition (Subject):
+        #   https://learn.microsoft.com/en-us/office/vba/api/outlook.textrulecondition
+        # AddressRuleCondition (SenderAddress, From):
+        #   https://learn.microsoft.com/en-us/office/vba/api/outlook.addressrulecondition
         try:
             cond = rule.Conditions
             if hasattr(cond, "Subject") and cond.Subject.Enabled:
                 text = list(cond.Subject.Text) if cond.Subject.Text else []
                 criteria["subject"] = text[0] if len(text) == 1 else text
+            # Emit whichever sender condition is active (SenderAddress is client-only;
+            # From is server-side — either may be used depending on Exchange policy).
             if hasattr(cond, "SenderAddress") and cond.SenderAddress.Enabled:
                 addrs = list(cond.SenderAddress.Address) if cond.SenderAddress.Address else []
+                criteria["from"] = addrs[0] if len(addrs) == 1 else addrs
+            elif hasattr(cond, "From") and cond.From.Enabled:
+                addrs = list(cond.From.Address) if cond.From.Address else []
                 criteria["from"] = addrs[0] if len(addrs) == 1 else addrs
             if hasattr(cond, "HasAttachment") and cond.HasAttachment.Enabled:
                 criteria["hasAttachment"] = True
@@ -758,6 +1029,13 @@ class OutlookComClient(EmailClient, BaseClient):
             pass
 
         # --- Actions -> action ---
+        # MoveOrCopyRuleAction (MoveToFolder):
+        #   https://learn.microsoft.com/en-us/office/vba/api/outlook.moveorcopyruleaction
+        # SendRuleAction (Forward):
+        #   https://learn.microsoft.com/en-us/office/vba/api/outlook.sendruleaction
+        # RuleActions.MarkAsRead — supported for enumeration only; not programmatically
+        # creatable on new rules:
+        #   https://learn.microsoft.com/en-us/office/vba/outlook/how-to/rules/specifying-rule-actions
         try:
             acts = rule.Actions
             if hasattr(acts, "MoveToFolder") and acts.MoveToFolder.Enabled:
@@ -785,6 +1063,13 @@ class OutlookComClient(EmailClient, BaseClient):
         }
 
     async def list_rules(self) -> list[dict]:
+        """Return all receive rules defined in the default mail store.
+
+        Store.GetRules: https://learn.microsoft.com/en-us/office/vba/api/outlook.store.getrules
+        Rules object:   https://learn.microsoft.com/en-us/office/vba/api/outlook.rules
+        Rules.Item:     https://learn.microsoft.com/en-us/office/vba/api/outlook.rules.item
+        Note: Rules.Item is 1-indexed.
+        """
         def _sync() -> list[dict]:
             try:
                 rules = self._ns.DefaultStore.GetRules()
@@ -799,6 +1084,11 @@ class OutlookComClient(EmailClient, BaseClient):
         return await self._run(_sync)
 
     async def get_rule(self, rule_id: str) -> dict:
+        """Return a single rule by its 1-based index.
+
+        Store.GetRules: https://learn.microsoft.com/en-us/office/vba/api/outlook.store.getrules
+        Rules.Item:     https://learn.microsoft.com/en-us/office/vba/api/outlook.rules.item
+        """
         def _sync() -> dict:
             rules = self._ns.DefaultStore.GetRules()
             index = int(rule_id)
@@ -808,30 +1098,82 @@ class OutlookComClient(EmailClient, BaseClient):
         return await self._run(_sync)
 
     async def create_rule(self, criteria: dict, action: dict, exceptions: dict | None = None) -> dict:
+        """Create a new receive rule and save it to the default store.
+
+        Values MUST be set on each condition/action object before .Enabled is
+        set to True — Outlook validates the object on enable and raises COM
+        exception 4096 ("condition cannot be enabled") if the value is empty.
+
+        Sender condition strategy
+        -------------------------
+        Two overlapping conditions exist for matching senders by email address:
+
+        - RuleConditions.SenderAddress (AddressRuleCondition, client-only)
+          Matches SMTP addresses directly; evaluated on the Outlook client.
+          May be blocked when Exchange AllowClientRules policy is False.
+          https://learn.microsoft.com/en-us/office/vba/api/outlook.ruleconditions.senderaddress
+
+        - RuleConditions.From (AddressRuleCondition, server-side)
+          Matches address-book entries; evaluated by Exchange server.
+          Accepts SMTP addresses that can be resolved in the GAL.
+          https://learn.microsoft.com/en-us/office/vba/api/outlook.ruleconditions.from
+
+        We try SenderAddress first; if it raises (blocked by policy), we fall
+        back to From.  Both use the same Address array of email strings.
+
+        Exception conditions
+        --------------------
+        RuleConditions.Subject (TextRuleCondition) — applied to Exceptions:
+          https://learn.microsoft.com/en-us/office/vba/api/outlook.textrulecondition
+        RuleConditions.RecipientAddress (AddressRuleCondition) — applied to Exceptions:
+          https://learn.microsoft.com/en-us/office/vba/api/outlook.ruleconditions.recipientaddress
+          Matches any recipient field (TO/CC/BCC).
+
+        Actions
+        -------
+        MoveOrCopyRuleAction (MoveToFolder):
+          https://learn.microsoft.com/en-us/office/vba/api/outlook.moveorcopyruleaction
+        SendRuleAction (Forward):
+          https://learn.microsoft.com/en-us/office/vba/api/outlook.sendruleaction
+        MarkAsRead — NOT programmatically creatable for new rules (enumerable only
+        on existing Wizard-created rules):
+          https://learn.microsoft.com/en-us/office/vba/outlook/how-to/rules/specifying-rule-actions
+
+        Rules.Create: https://learn.microsoft.com/en-us/office/vba/api/outlook.rules.create
+        Rules.Save:   https://learn.microsoft.com/en-us/office/vba/api/outlook.rules.save
+        OlRuleType:   https://learn.microsoft.com/en-us/office/vba/api/outlook.olruletype
+        """
         def _sync() -> dict:
             rules = self._ns.DefaultStore.GetRules()
             name = criteria.get("name", "MCP Rule")
             rule = rules.Create(name, OL_RULE_RECEIVE)
 
-            # Apply subject condition (set Text before Enabled — Outlook validates on enable)
+            # Subject condition — TextRuleCondition
             if "subject" in criteria:
                 subject = criteria["subject"]
                 condition = rule.Conditions.Subject
                 condition.Text = [subject] if isinstance(subject, str) else subject
                 condition.Enabled = True
 
-            # Apply sender condition (set Address before Enabled — Outlook validates on enable)
+            # Sender condition — try client-only SenderAddress first, fall back to
+            # server-side From if SenderAddress is blocked by Exchange policy.
             sender = criteria.get("from")
             if sender:
-                condition = rule.Conditions.SenderAddress
-                condition.Address = [sender] if isinstance(sender, str) else sender
-                condition.Enabled = True
+                sender_list = [sender] if isinstance(sender, str) else sender
+                try:
+                    condition = rule.Conditions.SenderAddress
+                    condition.Address = sender_list
+                    condition.Enabled = True
+                except Exception:
+                    condition = rule.Conditions.From
+                    condition.Address = sender_list
+                    condition.Enabled = True
 
-            # Apply hasAttachment condition
+            # HasAttachment condition
             if criteria.get("hasAttachment"):
                 rule.Conditions.HasAttachment.Enabled = True
 
-            # Apply exceptions (Outlook-specific — provider-agnostic callers pass via criteria dict)
+            # Exception conditions
             exc = exceptions or criteria.get("exceptions") or {}
             exc_subject = exc.get("subject")
             if exc_subject:
@@ -844,7 +1186,7 @@ class OutlookComClient(EmailClient, BaseClient):
                 exc_cond.Address = [exc_to_or_cc] if isinstance(exc_to_or_cc, str) else exc_to_or_cc
                 exc_cond.Enabled = True
 
-            # Apply move-to-folder action (set Folder before Enabled — Outlook validates on enable)
+            # MoveToFolder action — Folder must be set before Enabled
             label_ids = action.get("addLabelIds")
             if label_ids:
                 folder = self._get_folder(label_ids[0])
@@ -852,17 +1194,13 @@ class OutlookComClient(EmailClient, BaseClient):
                 move_action.Folder = folder
                 move_action.Enabled = True
 
-            # MarkAsRead is NOT programmatically creatable for new rules via the COM
-            # object model — only supported on existing Wizard-created rules.
-            # Attempting to set it on a new rule raises AttributeError and blocks Save().
-
-            # Apply forward action
+            # Forward action
             fwd = action.get("forward")
             if fwd:
                 fwd_action = rule.Actions.Forward
-                fwd_action.Enabled = True
                 fwd_action.Recipients.Add(fwd)
                 fwd_action.Recipients.ResolveAll()
+                fwd_action.Enabled = True
 
             rules.Save()
             return OutlookComClient._rule_to_dict(rule, rules.Count)
@@ -870,6 +1208,11 @@ class OutlookComClient(EmailClient, BaseClient):
         return await self._run(_sync)
 
     async def delete_rule(self, rule_id: str) -> None:
+        """Delete a rule by its 1-based index and save.
+
+        Rules.Remove: https://learn.microsoft.com/en-us/office/vba/api/outlook.rules.remove
+        Rules.Save:   https://learn.microsoft.com/en-us/office/vba/api/outlook.rules.save
+        """
         def _sync() -> None:
             rules = self._ns.DefaultStore.GetRules()
             index = int(rule_id)
@@ -895,6 +1238,13 @@ class OutlookComClient(EmailClient, BaseClient):
         )
 
     async def get_profile(self) -> dict:
+        """Return display name and email for the primary Outlook account.
+
+        NameSpace.Accounts: https://learn.microsoft.com/en-us/office/vba/api/outlook.namespace.accounts
+        Account object:     https://learn.microsoft.com/en-us/office/vba/api/outlook.account
+        Account.AccountType values (OlAccountType):
+          https://learn.microsoft.com/en-us/office/vba/api/outlook.olaccounttype
+        """
         def _sync() -> dict:
             accounts = self._ns.Accounts
             if accounts.Count == 0:

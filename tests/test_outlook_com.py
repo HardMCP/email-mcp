@@ -97,9 +97,14 @@ class TestOutlookComClient:
         ns = MagicMock()
         outlook_app.GetNamespace.return_value = ns
 
+        mock_pythoncom = MagicMock()
         with patch.dict(
             "sys.modules",
-            {"win32com": mock_win32, "win32com.client": mock_win32.client},
+            {
+                "win32com": mock_win32,
+                "win32com.client": mock_win32.client,
+                "pythoncom": mock_pythoncom,
+            },
         ):
             yield outlook_app, ns
 
