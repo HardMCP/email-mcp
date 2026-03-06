@@ -1030,20 +1030,24 @@ class OutlookComClient(EmailClient, BaseClient):
         # --- Conditions -> criteria ---
         # TextRuleCondition (Subject):
         #   https://learn.microsoft.com/en-us/office/vba/api/outlook.textrulecondition
-        # AddressRuleCondition (SenderAddress, From):
+        # AddressRuleCondition (SenderAddress — client-only, Address array):
         #   https://learn.microsoft.com/en-us/office/vba/api/outlook.addressrulecondition
+        # ToOrFromRuleCondition (From — server-side, Recipients collection):
+        #   https://learn.microsoft.com/en-us/office/vba/api/outlook.toorfromrulecondition
         try:
             cond = rule.Conditions
             if hasattr(cond, "Subject") and cond.Subject.Enabled:
                 text = list(cond.Subject.Text) if cond.Subject.Text else []
                 criteria["subject"] = text[0] if len(text) == 1 else text
-            # Emit whichever sender condition is active (SenderAddress is client-only;
-            # From is server-side — either may be used depending on Exchange policy).
+            # Emit whichever sender condition is active.
+            # SenderAddress uses AddressRuleCondition.Address (array of strings).
+            # From uses ToOrFromRuleCondition.Recipients (Recipients collection).
             if hasattr(cond, "SenderAddress") and cond.SenderAddress.Enabled:
                 addrs = list(cond.SenderAddress.Address) if cond.SenderAddress.Address else []
                 criteria["from"] = addrs[0] if len(addrs) == 1 else addrs
             elif hasattr(cond, "From") and cond.From.Enabled:
-                addrs = list(cond.From.Address) if cond.From.Address else []
+                recips = cond.From.Recipients
+                addrs = [recips.Item(i).Address for i in range(1, recips.Count + 1)]
                 criteria["from"] = addrs[0] if len(addrs) == 1 else addrs
             if hasattr(cond, "HasAttachment") and cond.HasAttachment.Enabled:
                 criteria["hasAttachment"] = True
@@ -1135,13 +1139,18 @@ class OutlookComClient(EmailClient, BaseClient):
           May be blocked when Exchange AllowClientRules policy is False.
           https://learn.microsoft.com/en-us/office/vba/api/outlook.ruleconditions.senderaddress
 
-        - RuleConditions.From (AddressRuleCondition, server-side)
+        - RuleConditions.From (ToOrFromRuleCondition, server-side)
           Matches address-book entries; evaluated by Exchange server.
-          Accepts SMTP addresses that can be resolved in the GAL.
+          Uses Recipients collection (Recipients.Add + ResolveAll), NOT an Address array.
           https://learn.microsoft.com/en-us/office/vba/api/outlook.ruleconditions.from
+          https://learn.microsoft.com/en-us/office/vba/api/outlook.toorfromrulecondition
 
-        We try SenderAddress first; if it raises (blocked by policy), we fall
-        back to From.  Both use the same Address array of email strings.
+        We use From only (server-side). SenderAddress (client-only) is blocked by
+        Exchange AllowClientRules=False and attempting it leaves the condition in a
+        partially-enabled state that prevents From from being enabled afterwards.
+        Crucially, From is ToOrFromRuleCondition (Recipients), not AddressRuleCondition
+        (Address) — using .Address on it is silently ignored, producing an empty condition
+        that Outlook rejects when Enabled is set.
 
         Exception conditions
         --------------------
@@ -1177,19 +1186,18 @@ class OutlookComClient(EmailClient, BaseClient):
                 condition.Text = [subject] if isinstance(subject, str) else subject
                 condition.Enabled = True
 
-            # Sender condition — try client-only SenderAddress first, fall back to
-            # server-side From if SenderAddress is blocked by Exchange policy.
+            # Sender condition — From is ToOrFromRuleCondition; add via Recipients collection.
+            # SenderAddress (AddressRuleCondition) is client-only and blocked by Exchange
+            # AllowClientRules=False; attempting it and catching leaves a partially-enabled
+            # state that conflicts with From. Use From exclusively (server-side).
             sender = criteria.get("from")
             if sender:
                 sender_list = [sender] if isinstance(sender, str) else sender
-                try:
-                    condition = rule.Conditions.SenderAddress
-                    condition.Address = sender_list
-                    condition.Enabled = True
-                except Exception:
-                    condition = rule.Conditions.From
-                    condition.Address = sender_list
-                    condition.Enabled = True
+                condition = rule.Conditions.From  # ToOrFromRuleCondition
+                for addr in sender_list:
+                    condition.Recipients.Add(addr)
+                condition.Recipients.ResolveAll()
+                condition.Enabled = True
 
             # HasAttachment condition
             if criteria.get("hasAttachment"):
