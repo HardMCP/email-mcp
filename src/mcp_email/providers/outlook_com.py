@@ -1208,14 +1208,32 @@ class OutlookComClient(EmailClient, BaseClient):
                 exc_cond.Address = [exc_to_or_cc] if isinstance(exc_to_or_cc, str) else exc_to_or_cc
                 exc_cond.Enabled = True
 
+            # DEBUG: enumerate which actions are already enabled on the freshly-created rule
+            _pre_enabled = []
+            for _aname in ["AssignToCategory", "CC", "ClearCategories", "CopyToFolder",
+                            "Delete", "DeletePermanently", "DesktopAlert", "Forward",
+                            "ForwardAsAttachment", "MarkAsRead", "MarkAsTask",
+                            "MoveToFolder", "NewItemAlert", "PlaySound", "Redirect", "Stop"]:
+                try:
+                    if getattr(rule.Actions, _aname).Enabled:
+                        _pre_enabled.append(_aname)
+                except Exception:
+                    pass
+
             # MoveToFolder action — Enabled must be set before Folder (per VBA docs).
             # https://learn.microsoft.com/en-us/office/vba/api/outlook.moveorcopyruleaction
             label_ids = action.get("addLabelIds")
             if label_ids:
                 folder = self._get_folder(label_ids[0])
                 move_action = rule.Actions.MoveToFolder
-                move_action.Enabled = True
-                move_action.Folder = folder
+                try:
+                    move_action.Enabled = True
+                    move_action.Folder = folder
+                except Exception as _e:
+                    raise Exception(
+                        f"MoveToFolder.Enabled=True failed: {_e}. "
+                        f"Pre-existing enabled actions on new rule: {_pre_enabled}"
+                    ) from _e
 
             # Forward action — Enabled before Recipients (consistent with MoveToFolder pattern)
             fwd = action.get("forward")
