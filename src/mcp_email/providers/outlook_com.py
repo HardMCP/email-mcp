@@ -1208,21 +1208,22 @@ class OutlookComClient(EmailClient, BaseClient):
                 exc_cond.Address = [exc_to_or_cc] if isinstance(exc_to_or_cc, str) else exc_to_or_cc
                 exc_cond.Enabled = True
 
-            # MoveToFolder action — Folder must be set before Enabled
+            # MoveToFolder action — Enabled must be set before Folder (per VBA docs).
+            # https://learn.microsoft.com/en-us/office/vba/api/outlook.moveorcopyruleaction
             label_ids = action.get("addLabelIds")
             if label_ids:
                 folder = self._get_folder(label_ids[0])
                 move_action = rule.Actions.MoveToFolder
-                move_action.Folder = folder
                 move_action.Enabled = True
+                move_action.Folder = folder
 
-            # Forward action
+            # Forward action — Enabled before Recipients (consistent with MoveToFolder pattern)
             fwd = action.get("forward")
             if fwd:
                 fwd_action = rule.Actions.Forward
+                fwd_action.Enabled = True
                 fwd_action.Recipients.Add(fwd)
                 fwd_action.Recipients.ResolveAll()
-                fwd_action.Enabled = True
 
             rules.Save()
             return OutlookComClient._rule_to_dict(rule, rules.Count)
