@@ -1234,22 +1234,24 @@ class OutlookComClient(EmailClient, BaseClient):
                 except Exception:
                     pass
 
-            # MoveToFolder action — Enabled must be set before Folder (per VBA docs).
+            # MoveToFolder action — Folder must be set BEFORE Enabled.
+            # Per the official Microsoft PIA example (CreateManagerRule):
+            # rule.Actions.MoveToFolder.Folder = folder; rule.Actions.MoveToFolder.Enabled = true;
             # https://learn.microsoft.com/en-us/office/vba/api/outlook.moveorcopyruleaction
             label_ids = action.get("addLabelIds")
             if label_ids:
                 folder = self._get_folder(label_ids[0])
                 move_action = rule.Actions.MoveToFolder
                 try:
-                    move_action.Enabled = True
                     move_action.Folder = folder
+                    move_action.Enabled = True
                 except Exception as _e:
                     raise Exception(
-                        f"MoveToFolder.Enabled=True failed: {_e}. "
+                        f"MoveToFolder failed: {_e}. "
                         f"Pre-existing enabled actions on new rule: {_pre_enabled}"
                     ) from _e
 
-            # Forward action — Enabled before Recipients (consistent with MoveToFolder pattern)
+            # Forward action — Enabled before Recipients (per VBA SendRuleAction docs)
             fwd = action.get("forward")
             if fwd:
                 fwd_action = rule.Actions.Forward
