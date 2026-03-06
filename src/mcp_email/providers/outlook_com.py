@@ -1196,8 +1196,20 @@ class OutlookComClient(EmailClient, BaseClient):
                 condition = rule.Conditions.From  # ToOrFromRuleCondition
                 for addr in sender_list:
                     condition.Recipients.Add(addr)
-                condition.Recipients.ResolveAll()
-                condition.Enabled = True
+                resolved = condition.Recipients.ResolveAll()
+                recip_states = [
+                    (condition.Recipients.Item(i).Name,
+                     condition.Recipients.Item(i).Address,
+                     condition.Recipients.Item(i).Resolved)
+                    for i in range(1, condition.Recipients.Count + 1)
+                ]
+                try:
+                    condition.Enabled = True
+                except Exception as _ce:
+                    raise Exception(
+                        f"From.Enabled=True failed: {_ce}. "
+                        f"ResolveAll={resolved}, recipients={recip_states}"
+                    ) from _ce
 
             # HasAttachment condition
             if criteria.get("hasAttachment"):
