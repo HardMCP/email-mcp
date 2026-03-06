@@ -98,11 +98,15 @@ class TestOutlookComClient:
         outlook_app.GetNamespace.return_value = ns
 
         mock_pythoncom = MagicMock()
+        # gencache.EnsureDispatch must return the same outlook_app as Dispatch
+        mock_win32.client.gencache = MagicMock()
+        mock_win32.client.gencache.EnsureDispatch.return_value = outlook_app
         with patch.dict(
             "sys.modules",
             {
                 "win32com": mock_win32,
                 "win32com.client": mock_win32.client,
+                "win32com.client.gencache": mock_win32.client.gencache,
                 "pythoncom": mock_pythoncom,
             },
         ):

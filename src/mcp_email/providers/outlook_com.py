@@ -76,11 +76,33 @@ class OutlookComClient(EmailClient, BaseClient):
         self._executor.submit(self._init_com).result()
 
     def _init_com(self) -> None:
+        """Initialize the COM apartment and connect to a running Outlook instance.
+
+        Uses gencache.EnsureDispatch (early binding) so pywin32 generates full
+        type information from the Outlook type library.  Early binding is required
+        for properties like AddressRuleCondition.Address whose setters pywin32
+        cannot resolve through IDispatch late binding alone.
+
+        Falls back to late-binding Dispatch if EnsureDispatch fails (e.g. stale
+        gen_py cache — delete %LOCALAPPDATA%\\Temp\\gen_py to force regeneration).
+
+        pythoncom.CoInitialize:
+          https://learn.microsoft.com/en-us/windows/win32/api/objbase/nf-objbase-coinitialize
+        gencache.EnsureDispatch:
+          https://timgolden.me.uk/python/win32_how_do_i/generate-a-static-com-proxy.html
+        """
         import pythoncom
         import win32com.client
+        import win32com.client.gencache
 
         pythoncom.CoInitialize()
-        self._outlook = win32com.client.Dispatch("Outlook.Application")
+        try:
+            self._outlook = win32com.client.gencache.EnsureDispatch("Outlook.Application")
+        except Exception:
+            # Stale gen_py cache or type library not registered — fall back to
+            # late binding.  Most operations work; AddressRuleCondition.Address
+            # setter may fail (rules with sender conditions won't be creatable).
+            self._outlook = win32com.client.Dispatch("Outlook.Application")
         self._ns = self._outlook.GetNamespace("MAPI")
 
     async def _run(self, fn):
